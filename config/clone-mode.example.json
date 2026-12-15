@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "edge-clone": {
+      "command": "Y:\\Documents\\clone\\edgeai\\bin\\edgeai.exe",
+      "args": ["mcp"],
+      "env": {
+        "EDGE_USER_DATA_DIR": "%LOCALAPPDATA%\\EdgeAIControl\\User Data"
+      }
+    }
+  }
+}

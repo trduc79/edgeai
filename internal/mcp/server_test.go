@@ -1,0 +1,74 @@
+package mcp
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"edgeai/internal/browser"
+	"edgeai/internal/cdp"
+)
+
+// Protocol-level test: no browser needed.
+func TestProtocol(t *testing.T) {
+	// Point discovery at an empty dir so tool calls fail cleanly instead of finding a real Edge.
+	empty := t.TempDir()
+	t.Setenv("LOCALAPPDATA", empty)
+	t.Setenv("HOME", empty)
+	b := browser.New(cdp.Options{UserDataDir: filepath.Join(empty, "nope")})
+
+	in := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}`,
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"edge_tabs","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"nope"}`,
+	}, "\n") + "\n"
+	var out bytes.Buffer
+	if err := Serve(b, strings.NewReader(in), &out, false); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 4 { // notification gets no reply
+		t.Fatalf("want 4 replies, got %d:\n%s", len(lines), out.String())
+	}
+	var r [4]map[string]any
+	for i, l := range lines {
+		if err := json.Unmarshal([]byte(l), &r[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if v := r[0]["result"].(map[string]any)["protocolVersion"]; v != "2025-03-26" {
+		t.Errorf("protocol version not echoed: %v", v)
+	}
+	tools := r[1]["result"].(map[string]any)["tools"].([]any)
+	for _, tl := range tools {
+		if tl.(map[string]any)["name"] == "edge_evaluate" {
+			t.Error("edge_evaluate must be off by default")
+		}
+	}
+	if len(tools) < 10 {
+		t.Errorf("too few tools: %d", len(tools))
+	}
+	if r[2]["result"].(map[string]any)["isError"] != true {
+		t.Error("expected isError when no Edge is reachable")
+	}
+	if r[3]["error"] == nil {
+		t.Error("expected method-not-found error")
+	}
+}
+
+func TestActivePortParsing(t *testing.T) {
+	d := t.TempDir()
+	os.WriteFile(filepath.Join(d, "DevToolsActivePort"), []byte("9333\r\n/devtools/browser/abc\r\n"), 0o644)
+	ws, src, err := cdp.Resolve(cdp.Options{UserDataDir: d})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ws != "ws://127.0.0.1:9333/devtools/browser/abc" || !strings.HasSuffix(src, "DevToolsActivePort") {
+		t.Fatalf("got %s from %s", ws, src)
+	}
+}

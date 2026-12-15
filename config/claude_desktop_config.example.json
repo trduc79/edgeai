@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "edge": {
+      "command": "Y:\\Documents\\clone\\edgeai\\bin\\edgeai.exe",
+      "args": ["mcp"],
+      "env": {
+        "EDGE_CHANNEL": "stable"
+      }
+    }
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "servers": {
+    "edge": {
+      "type": "stdio",
+      "command": "Y:\\Documents\\clone\\edgeai\\bin\\edgeai.exe",
+      "args": ["mcp"]
+    }
+  }
+}
