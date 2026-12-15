@@ -42,9 +42,17 @@ Diagnostics: `.\scripts\Test-EdgeDebug.ps1` checks the policy, the Edge version 
 
 ## Build
 ```powershell
-winget install GoLang.Go     # once, if Go is not installed
 .\build.ps1                  # -> bin\edgeai.exe (~6 MB, static)
 ```
+
+No Go install needed: `build.ps1` downloads a portable Go into `.tools\` on first run (checksum-verified, no admin, nothing installed system-wide) and reuses it afterwards. Use `-GoVersion 1.22.12` to pin a version, or `-SystemGo` to build with a Go already on your PATH instead. To run `go` commands yourself with the portable toolchain, dot-source it into your shell:
+
+```powershell
+. .\scripts\Use-PortableGo.ps1   # sets GOROOT/GOPATH/GOCACHE under .tools\ and PATH, this session only
+go test ./...
+```
+
+Delete `.tools\` to remove it completely.
 
 ## Use from an AI client (MCP)
 - **Claude Desktop**: merge `config\claude_desktop_config.example.json` into `%APPDATA%\Claude\claude_desktop_config.json`.
