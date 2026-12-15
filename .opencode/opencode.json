@@ -1,0 +1,24 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "edgeai": {
+        "type": "local",
+        "command": [
+          "powershell.exe",
+          "-NoProfile",
+          "-NoLogo",
+          "-ExecutionPolicy",
+          "Bypass",
+          "-File",
+          "scripts\\Start-EdgeAIMCP.ps1"
+        ],
+        "cwd": ".",
+        "environment": {
+          "EDGE_CDP_ENDPOINT": "http://localhost:9333"
+        },
+        "protocol": "legacy"
+      }
+    }
+  }
+}

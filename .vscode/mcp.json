@@ -2,14 +2,13 @@
   "servers": {
     "edge": {
       "type": "stdio",
-      "command": "powershell.exe",
+      "command": "${workspaceFolder}\\bin\\edgeai.exe",
       "args": [
-        "-NoProfile",
-        "-NoLogo",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-File",
-        "${workspaceFolder}\\scripts\\Start-EdgeAIMCP.ps1"
+        "mcp",
+        "--allow-eval",
+        "--no-session",
+        "--endpoint",
+        "http://localhost:9333"
       ]
     }
   }
