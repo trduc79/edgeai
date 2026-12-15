@@ -302,6 +302,39 @@ func Connect(o cdp.Options) (*Client, error) {
 	return &Client{St: st, http: &http.Client{Timeout: 3 * time.Minute}}, nil
 }
 
+// FindAny returns a client for any running, healthy session by scanning the
+// state dir. If preferDesc is non-empty, a session whose Target matches it is
+// returned in preference to the others. Stale state files are cleaned by Find.
+func FindAny(preferDesc string) (*Client, error) {
+	entries, err := os.ReadDir(Dir())
+	if err != nil {
+		return nil, errors.New("no running edgeai session found")
+	}
+	var fallback *Client
+	for _, e := range entries {
+		name := e.Name()
+		if !strings.HasPrefix(name, "session-") || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		key := strings.TrimSuffix(strings.TrimPrefix(name, "session-"), ".json")
+		st, err := Find(key) // health-checks and removes stale files
+		if err != nil {
+			continue
+		}
+		c := &Client{St: st, http: &http.Client{Timeout: 3 * time.Minute}}
+		if preferDesc != "" && st.Target == preferDesc {
+			return c, nil
+		}
+		if fallback == nil {
+			fallback = c
+		}
+	}
+	if fallback != nil {
+		return fallback, nil
+	}
+	return nil, errors.New("no running edgeai session found")
+}
+
 func (c *Client) do(method, path string, body any, out any) error {
 	var rd *bytes.Reader
 	if body != nil {

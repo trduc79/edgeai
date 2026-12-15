@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"edgeai/internal/cmds"
 	"edgeai/internal/daemon"
 	"edgeai/internal/mcp"
+	"edgeai/internal/nativemsg"
 )
 
 var version = "0.3.0"
@@ -76,6 +78,14 @@ How Edge must be running (pick one):
 `
 
 func main() {
+	// When Edge launches us as a native-messaging host it passes the calling
+	// extension's origin (chrome-extension://ID/) as an argument; `nativehost`
+	// also forces this mode for manual testing. Enter the stdio loop and exit.
+	if isNativeHost(os.Args[1:]) {
+		runNativeHost()
+		return
+	}
+
 	fs := flag.NewFlagSet("edgeai", flag.ExitOnError)
 	fs.Usage = func() { fmt.Fprintf(os.Stderr, usage, version) }
 	tab := fs.String("tab", "", "")
@@ -269,6 +279,98 @@ func main() {
 				os.Exit(1)
 			}
 		}
+	}
+}
+
+// ------------------------------------------------------------ native host
+
+// isNativeHost reports whether we were launched as a browser native-messaging
+// host (the browser passes the extension origin) or asked to run as one.
+func isNativeHost(args []string) bool {
+	for _, a := range args {
+		if a == "nativehost" ||
+			strings.HasPrefix(a, "chrome-extension://") ||
+			strings.HasPrefix(a, "moz-extension://") {
+			return true
+		}
+	}
+	return false
+}
+
+// nativeHostAllow is the set of commands the monitor extension may run. It is
+// deny-by-default and deliberately excludes `eval` (code execution / data
+// exfiltration) and `screenshot` (binary, often over the 1 MiB message cap),
+// mirroring the trust boundary the MCP server applies to eval.
+var nativeHostAllow = map[string]bool{
+	"status": true, "tabs": true, "select": true, "open": true, "close": true,
+	"goto": true, "back": true, "snapshot": true, "text": true, "query": true,
+	"click": true, "type": true, "press": true, "scroll": true, "wait": true,
+}
+
+// nativeRequest is the JSON an extension sends per message.
+type nativeRequest struct {
+	Op       string   `json:"op"` // "health" | "run"
+	Cmd      string   `json:"cmd"`
+	Args     []string `json:"args"`
+	Tab      string   `json:"tab"`
+	Limit    int      `json:"limit"`
+	Max      int      `json:"max"`
+	Chars    int      `json:"chars"`
+	Selector string   `json:"selector"`
+	Submit   bool     `json:"submit"`
+}
+
+// runNativeHost reads framed JSON requests from stdin and writes framed JSON
+// replies to stdout until the browser closes the port (EOF).
+func runNativeHost() {
+	in := bufio.NewReaderSize(os.Stdin, 1<<16)
+	for {
+		var req nativeRequest
+		if err := nativemsg.Read(in, &req); err != nil {
+			return // EOF or a framing error: end the host
+		}
+		resp := handleNative(req)
+		if err := nativemsg.Write(os.Stdout, resp); err != nil {
+			// The result was too big to send; reply with a small error instead
+			// of leaving the extension waiting.
+			_ = nativemsg.Write(os.Stdout, map[string]any{
+				"ok": false, "error": "result too large for the extension; use a smaller limit"})
+		}
+	}
+}
+
+// handleNative connects to the running session fresh for each request, so the
+// popup always reflects the current connection state.
+func handleNative(req nativeRequest) map[string]any {
+	prefer := ""
+	if udd := os.Getenv("EDGE_USER_DATA_DIR"); udd != "" {
+		_, prefer = daemon.Key(cdp.Options{UserDataDir: udd})
+	}
+	c, err := daemon.FindAny(prefer)
+	if err != nil {
+		return map[string]any{"ok": false, "connected": false, "error": err.Error()}
+	}
+	switch req.Op {
+	case "", "health":
+		h, err := c.Health()
+		if err != nil {
+			return map[string]any{"ok": false, "connected": false, "error": err.Error()}
+		}
+		return map[string]any{"ok": true, "connected": true, "health": h}
+	case "run":
+		if !nativeHostAllow[req.Cmd] {
+			return map[string]any{"ok": false, "connected": true,
+				"error": "command '" + req.Cmd + "' is not available via the extension"}
+		}
+		r := cmds.Request{Cmd: req.Cmd, Args: req.Args, Tab: req.Tab, Limit: req.Limit,
+			Max: req.Max, Chars: req.Chars, Selector: req.Selector, Submit: req.Submit}
+		res, err := c.Run(r)
+		if err != nil {
+			return map[string]any{"ok": false, "connected": true, "error": err.Error()}
+		}
+		return map[string]any{"ok": true, "connected": true, "result": res}
+	default:
+		return map[string]any{"ok": false, "connected": true, "error": "unknown op: " + req.Op}
 	}
 }
 

@@ -64,6 +64,37 @@ edgeai stop                  # end it (Edge and your tabs stay open)
 - Like the debug port itself, it gives control of Edge to programs **running as you**. Stop it when you're done, and untick remote debugging in `edge://inspect`.
 - Logs are in `%LOCALAPPDATA%\edgeai\session-*.log`.
 
+### Keep the session attached across restarts
+`scripts\Start-EdgeAISession.ps1` keeps a session (`serve --idle 0`) attached and reconnects after a reboot or an Edge restart. Every minute it checks the session *through the session*, so a check never opens a new connection. Log: `%LOCALAPPDATA%\edgeai\keepalive.log`.
+
+**`-Mode Clone` (default, unattended).** For environments with no human present. It launches Edge from a dedicated profile copy with `--remote-debugging-port` (via `Start-EdgeClone.ps1`). Edge shows **no Allow prompt** for a non-default profile, so nothing has to be clicked. If the clone or the session dies, it relaunches both. You sign that dedicated profile in to each target site **once**; those sign-ins then live in the clone and survive restarts.
+
+**`-Mode Attach` (your real, signed-in Edge).** Needs a person: Edge asks you to tick remote debugging and click **Allow**. The script shows pop-ups to walk you through it; Cancel snoozes for `-SnoozeMinutes` (default 30). Not for unattended use.
+
+```powershell
+.\scripts\Register-EdgeAISessionTask.ps1                    # Clone mode, at every logon (as you, no admin), start now
+.\scripts\Register-EdgeAISessionTask.ps1 -Mode Attach
+.\scripts\Register-EdgeAISessionTask.ps1 -Unregister        # remove the task
+```
+
+While it runs, any program running as you can drive the attached Edge at any time. Use a dedicated profile signed in only to the sites the automation needs, and nothing holding customer PII or financial data without approval (see *Security and compliance*).
+
+## Monitor from an Edge extension
+`extension\` is an unpacked Edge extension that shows whether an edgeai session is connected and runs a few basic commands (`status`, `tabs`, `snapshot`, `open <url>`, `query <css>`) from its popup.
+
+An extension **can't call the session's HTTP API directly** — the guard refuses any request with an `Origin`/`Sec-Fetch-Site` header (403) and needs the on-disk bearer token. So it uses **native messaging**: the extension launches `edgeai.exe` as a host, and edgeai (running as you) reads the token and calls the session over loopback. The host is **read/navigate only** — it refuses `eval` and `screenshot`.
+
+Setup (in the clone profile):
+
+1. `edge://extensions` → turn on **Developer mode** → **Load unpacked** → pick the repo's `extension\` folder. Copy the **ID** shown on its card.
+2. Register the host with that ID:
+   ```powershell
+   .\scripts\Install-EdgeAIExtensionHost.ps1 -ExtensionId <paste-the-32-letter-id>
+   ```
+3. Make sure a session is running (`edgeai serve`, or the Clone keepalive), then open the extension popup. The dot turns **green** when connected.
+
+Remove it with `.\scripts\Install-EdgeAIExtensionHost.ps1 -Unregister`.
+
 ## Build
 ```powershell
 .\build.ps1                  # -> bin\edgeai.exe (~6 MB, static)
@@ -176,6 +207,10 @@ internal/browser/    tabs, snapshot/refs, input, screenshots, feedback/events, q
 internal/cmds/       command layer shared by CLI, MCP and the session
 internal/daemon/     edgeai serve: local session server, client, background start (+ tests)
 internal/mcp/        MCP JSON-RPC stdio server (+ tests)
-scripts/             Start-EdgeClone.ps1, Test-EdgeDebug.ps1
+internal/nativemsg/  native-messaging stdio framing (for the Edge extension)
+extension/           unpacked Edge extension: monitor the session, run basic commands
+scripts/             Start-EdgeClone.ps1, Test-EdgeDebug.ps1, Use-PortableGo.ps1,
+                     Start-EdgeAISession.ps1 + Register-EdgeAISessionTask.ps1 (keep-alive at logon),
+                     Install-EdgeAIExtensionHost.ps1 (register the native-messaging host)
 config/              MCP client config examples
 ```

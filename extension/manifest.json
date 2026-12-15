@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "edgeai monitor",
+  "version": "0.1.0",
+  "description": "Monitor the edgeai session from Edge and run basic edgeai commands over native messaging.",
+  "permissions": ["nativeMessaging"],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "edgeai monitor"
+  }
+}

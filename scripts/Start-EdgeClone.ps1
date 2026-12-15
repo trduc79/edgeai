@@ -21,7 +21,7 @@ param(
   [ValidateSet('stable','beta','dev','canary')] [string]$Channel = 'stable',
   [string]$ProfileName = 'Default',
   [string]$CloneDir = (Join-Path $env:LOCALAPPDATA 'EdgeAIControl\User Data'),
-  [int]$Port = 9222,
+  [int]$Port = 9333,
   [switch]$Refresh,
   [string[]]$ExtraArgs = @()
 )
@@ -57,7 +57,15 @@ if ($Refresh -or -not (Test-Path $dstProfile)) {
                    'Crashpad','BrowserMetrics','optimization_guide_model_store')
   $xd = $excludeDirs | ForEach-Object { Join-Path $srcProfile $_ }
   & robocopy $srcProfile $dstProfile /MIR /R:0 /W:0 /NFL /NDL /NJH /NP /XD @xd /XF 'LOCK' 'lockfile' 'SingletonLock' | Out-Null
-  if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit code $LASTEXITCODE" }
+  # robocopy exit codes are a bitmask: <8 is success; bit 3 (8) = some files
+  # were skipped (typically locked because your normal Edge is open); bit 4
+  # (16) = a fatal error. Only 16+ is fatal here -- a partial copy is expected
+  # when Edge is running (you just sign in once in the clone).
+  if ($LASTEXITCODE -ge 16) {
+    throw "robocopy failed (fatal) with exit code $LASTEXITCODE"
+  } elseif ($LASTEXITCODE -ge 8) {
+    Write-Warning "robocopy skipped some locked files (exit $LASTEXITCODE); the clone is partial. Close Edge and re-run with -Refresh for a complete copy."
+  }
   Write-Host "Copy finished." -ForegroundColor Green
 }
 
@@ -65,18 +73,28 @@ $edgeArgs = @(
   "--user-data-dir=`"$CloneDir`"",
   "--profile-directory=`"$ProfileName`"",
   "--remote-debugging-port=$Port",
+  # Edge 135+ rejects the CDP WebSocket upgrade unless the caller's origin is
+  # allowed; edgeai's client sends no Origin, so allow all (loopback-only port).
+  '--remote-allow-origins=*',
   '--no-first-run', '--no-default-browser-check'
 ) + $ExtraArgs
 
 Write-Host "Launching: $edge $($edgeArgs -join ' ')" -ForegroundColor Cyan
 Start-Process -FilePath $edge -ArgumentList $edgeArgs | Out-Null
 
-# Wait for the DevToolsActivePort file so the AI side can find us.
-$portFile = Join-Path $CloneDir 'DevToolsActivePort'
-for ($i = 0; $i -lt 40 -and -not (Test-Path $portFile); $i++) { Start-Sleep -Milliseconds 250 }
-if (Test-Path $portFile) {
-  Write-Host "Ready. CDP on 127.0.0.1:$((Get-Content $portFile)[0])" -ForegroundColor Green
-  Write-Host "Point the tools at it with:  `$env:EDGE_USER_DATA_DIR = '$CloneDir'"
+# Wait for the debug port to accept connections. We probe the TCP port rather
+# than the DevToolsActivePort file: recent Edge does not reliably write that
+# file for a cloned user-data-dir, and discovering by --user-data-dir then falls
+# back to your real Edge. Connect by endpoint instead.
+function Test-TcpPort([int]$p) {
+  $tcp = New-Object System.Net.Sockets.TcpClient
+  try { return $tcp.ConnectAsync('127.0.0.1', $p).Wait(1000) -and $tcp.Connected }
+  catch { return $false } finally { $tcp.Dispose() }
+}
+for ($i = 0; $i -lt 40 -and -not (Test-TcpPort $Port); $i++) { Start-Sleep -Milliseconds 250 }
+if (Test-TcpPort $Port) {
+  Write-Host "Ready. CDP on 127.0.0.1:$Port" -ForegroundColor Green
+  Write-Host "Point the tools at it with:  edgeai --endpoint http://127.0.0.1:$Port <command>"
 } else {
-  Write-Warning "DevToolsActivePort not found yet. Check edge://version in the new window for the --remote-debugging-port flag, and that policy RemoteDebuggingAllowed is not disabled."
+  Write-Warning "Debug port $Port is not accepting connections. Check edge://version in the new window for the --remote-debugging-port flag, and that policy RemoteDebuggingAllowed is not disabled."
 }
