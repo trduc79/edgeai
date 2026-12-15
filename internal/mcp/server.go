@@ -219,6 +219,50 @@ func tools(run cmds.Runner, allowEval bool) []tool {
 				"account": pAccount, "tab": pTab}, "text"),
 			teams("find", func(a args, r *cmds.Request) { withArg("text")(a, r); r.Chats = int(a.num("chats", 0)) })},
 	)
+	pMailAccount := desc(pStr, `"work" (outlook.cloud.microsoft, outlook.office.com) or "personal" (outlook.live.com). Only needed when both are open.`)
+	pFolder := desc(pStr, `Folder to open first: index from mail_folders, or a name such as "Inbox", "Sent Items" or "Parent/Child". Omit for the open folder.`)
+	mail := func(sub string, build func(a args, r *cmds.Request)) func(a args) (any, error) {
+		return do(func(a args) cmds.Request {
+			r := cmds.Request{Cmd: "mail", Args: []string{sub}, Account: a.str("account"), Folder: a.str("folder"),
+				Since: a.str("since"), Limit: int(a.num("limit", 0)), Unread: a.boolean("unread")}
+			build(a, &r)
+			return r
+		})
+	}
+	pMailList := map[string]any{"folder": pFolder, "limit": desc(pNum, "Max messages (default 25)"), "unread": desc(pBool, "Only unread messages"),
+		"since": desc(pStr, "Only messages since: 2025-01-31 or an age like 7d, 12h, 2w"), "account": pMailAccount, "tab": pTab}
+	ts = append(ts,
+		tool{"mail_folders", "Outlook on the web: list the folder pane (index, name, path, item and unread counts). " +
+			"Works on outlook.cloud.microsoft/mail (work) or outlook.live.com/mail (personal) open in a tab. Read-only.",
+			schema(map[string]any{"filter": desc(pStr, "Only folders whose path contains this"), "account": pMailAccount, "tab": pTab}),
+			mail("folders", func(a args, r *cmds.Request) {
+				if v := a.str("filter"); v != "" {
+					r.Args = append(r.Args, v)
+				}
+			})},
+		tool{"mail_list", "Outlook on the web: list messages of a folder, newest first: index, id, sender (and address), subject, time, preview, unread, attachments, flagged. Read-only.",
+			schema(pMailList), mail("list", func(a args, r *cmds.Request) {})},
+		tool{"mail_read", "Outlook on the web: open a message and return its conversation as a transcript (from, to, cc, date, attachments, text). " +
+			"Opening an UNREAD message can mark it as read in Outlook (the user's own setting decides), so prefer mail_list previews when they are enough. Omit message to read the open one.",
+			schema(map[string]any{"message": desc(pStr, "Index or id from mail_list, or words from the sender or subject"), "folder": pFolder, "json": desc(pBool, "Structured JSON instead of a transcript"),
+				"account": pMailAccount, "tab": pTab}),
+			mail("read", func(a args, r *cmds.Request) {
+				if v := a.str("message"); v != "" {
+					r.Args = append(r.Args, v)
+				}
+				r.JSON = a.boolean("json")
+			})},
+		tool{"mail_search", "Outlook on the web: search with Outlook's search box in the open folder (or `folder`) and list the matches like mail_list. " +
+			"Outlook syntax works: from:name, subject:text, hasattachments:yes. Searches one folder, not the whole mailbox.",
+			schema(func() map[string]any {
+				m := map[string]any{"query": pStr}
+				for k, v := range pMailList {
+					m[k] = v
+				}
+				return m
+			}(), "query"),
+			mail("search", func(a args, r *cmds.Request) { r.Args = append(r.Args, a.str("query")) })},
+	)
 	pProfile := desc(pStr, `Edge profile folder, e.g. "Default" or "Profile 1". Omit for the last-used profile (or EDGE_PROFILE).`)
 	ts = append(ts,
 		tool{"edge_bookmarks", "List or search the user's Edge bookmarks (favorites): index, title, url, folder path, date added. " +
@@ -309,6 +353,7 @@ func Serve(run cmds.Runner, in io.Reader, out io.Writer, allowEval bool) error {
 					"If a click is blocked by a pop-up, the error lists the pop-up's buttons as refs: dismiss it, then retry. " +
 					"Ask the user before submitting forms, purchases, messages or anything irreversible. " +
 					"To find or open a saved site use edge_bookmarks / edge_open_bookmark. " +
+					"For Outlook mail (outlook.cloud.microsoft/mail) use mail_folders, mail_list, mail_search and mail_read; they never send or change mail. " +
 					"For Microsoft Teams use the teams_* tools (chats, read, search, find): they parse chats and messages directly.",
 			}, nil)
 		case "ping":

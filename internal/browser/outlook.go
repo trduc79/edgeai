@@ -1,0 +1,618 @@
+package browser
+
+// Outlook on the web helpers: list folders and messages, read a message, and
+// search. Like the Teams helpers they drive the open Outlook tab the way a user
+// would (click a folder, scroll the list, use the search box) and parse the
+// DOM; they never read tokens or call the Graph/OWA APIs, and they never send,
+// move, delete or flag mail.
+//
+// One side effect cannot be avoided: opening an unread message can mark it as
+// read, depending on the user's Outlook "mark as read" setting.
+
+import (
+	"errors"
+	"fmt"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Outlook web entry points.
+const (
+	MailWorkURL     = "https://outlook.cloud.microsoft/mail/"
+	MailPersonalURL = "https://outlook.live.com/mail/"
+)
+
+// mailBudget keeps one command under the session's 3-minute request timeout.
+const mailBudget = 150 * time.Second
+
+// MailFlavor classifies a URL: "work" (Microsoft 365), "personal" (outlook.live.com)
+// or "" (not an Outlook mail page; the calendar and other apps share the host).
+func MailFlavor(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || !(u.Path == "/mail" || strings.HasPrefix(u.Path, "/mail/")) {
+		return ""
+	}
+	h := strings.ToLower(u.Hostname())
+	switch {
+	case h == "outlook.live.com":
+		return "personal"
+	case h == "outlook.cloud.microsoft" || h == "outlook.office.com" || h == "outlook.office365.com" ||
+		strings.HasSuffix(h, ".outlook.office.com"):
+		return "work"
+	}
+	return ""
+}
+
+// MailFolder is one folder of the folder pane.
+type MailFolder struct {
+	Index    int    `json:"index"`
+	Name     string `json:"name"`
+	Path     string `json:"path"` // Parent/Child for nested folders
+	ID       string `json:"id,omitempty"`
+	Account  string `json:"account,omitempty"`
+	Items    *int   `json:"items,omitempty"`
+	Unread   int    `json:"unread,omitempty"`
+	Selected bool   `json:"selected,omitempty"`
+	Favorite bool   `json:"favorite,omitempty"`
+	Level    int    `json:"level,omitempty"`
+}
+
+// MailRow is one line of the message list.
+type MailRow struct {
+	Index       int    `json:"index"` // position in the list as loaded from the top
+	ID          string `json:"id"`
+	From        string `json:"from"`
+	FromEmail   string `json:"fromEmail,omitempty"`
+	Subject     string `json:"subject"`
+	Time        string `json:"time"`           // as Outlook shows it
+	Date        string `json:"date,omitempty"` // RFC 3339, when Time could be parsed
+	Preview     string `json:"preview,omitempty"`
+	Unread      bool   `json:"unread,omitempty"`
+	Attachments bool   `json:"attachments,omitempty"`
+	Flagged     bool   `json:"flagged,omitempty"`
+	Selected    bool   `json:"selected,omitempty"`
+}
+
+// MailMessage is one message of a conversation.
+type MailMessage struct {
+	From        string   `json:"from"`
+	To          []string `json:"to,omitempty"`
+	Cc          []string `json:"cc,omitempty"`
+	Time        string   `json:"time,omitempty"`
+	Text        string   `json:"text"`
+	Attachments []string `json:"attachments,omitempty"`
+}
+
+// MailThread is what MailRead returns: the conversation open in the reading pane.
+type MailThread struct {
+	Account   string        `json:"account"`
+	Folder    string        `json:"folder,omitempty"`
+	ID        string        `json:"id,omitempty"`
+	Subject   string        `json:"subject"`
+	Messages  []MailMessage `json:"messages"`
+	Collapsed int           `json:"collapsed,omitempty"` // older messages Outlook shows folded
+	Text      string        `json:"text,omitempty"`      // not an ordinary email: the pane's text
+	Warnings  []string      `json:"warnings,omitempty"`
+}
+
+// Transcript renders the thread as readable text.
+func (t *MailThread) Transcript() string {
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "Subject: %s\n", t.Subject)
+	if t.Folder != "" {
+		fmt.Fprintf(&sb, "Folder: %s\n", t.Folder)
+	}
+	for i, m := range t.Messages {
+		fmt.Fprintf(&sb, "\n=== Message %d of %d ===\n", i+1, len(t.Messages))
+		fmt.Fprintf(&sb, "From: %s\n", m.From)
+		if len(m.To) > 0 {
+			fmt.Fprintf(&sb, "To: %s\n", strings.Join(m.To, "; "))
+		}
+		if len(m.Cc) > 0 {
+			fmt.Fprintf(&sb, "Cc: %s\n", strings.Join(m.Cc, "; "))
+		}
+		if m.Time != "" {
+			fmt.Fprintf(&sb, "Date: %s\n", m.Time)
+		}
+		if len(m.Attachments) > 0 {
+			fmt.Fprintf(&sb, "Attachments: %s\n", strings.Join(m.Attachments, "; "))
+		}
+		sb.WriteString("\n" + m.Text + "\n")
+	}
+	if t.Text != "" {
+		sb.WriteString("\n" + t.Text + "\n")
+	}
+	if t.Collapsed > 0 {
+		fmt.Fprintf(&sb, "\n(%d earlier message(s) in this conversation are folded in Outlook and not shown)\n", t.Collapsed)
+	}
+	for _, w := range t.Warnings {
+		sb.WriteString("\nNote: " + w + "\n")
+	}
+	return strings.TrimRight(sb.String(), "\n")
+}
+
+// MailOpts are the options shared by the mail commands.
+type MailOpts struct {
+	Tab     string // explicit tab; otherwise the Outlook tab is found by URL
+	Account string // work | personal: which Outlook tab when both are open
+	Limit   int
+	Since   time.Time
+	Folder  string // folder to open first: index, id, name or Parent/Child
+	Unread  bool   // list/search: only unread messages
+}
+
+type mailState struct {
+	Host, Path, URL, Folder string
+	SignedIn, Searching     bool
+	FolderItems             int
+	FolderUnread            int
+}
+
+func (b *Browser) mailCall(sid, call string, out any) error {
+	return b.eval(sid, "("+mailLib+")."+call, out)
+}
+
+// mailTab finds the Outlook mail tab, attaches to it and waits until the app is ready.
+func (b *Browser) mailTab(o MailOpts) (sid, id string, st mailState, err error) {
+	if o.Tab != "" {
+		sid, id, err = b.on(o.Tab)
+		if err != nil {
+			return
+		}
+	} else {
+		tabs, e := b.Tabs()
+		if e != nil {
+			return "", "", st, e
+		}
+		var cands []Tab
+		for _, t := range tabs {
+			if f := MailFlavor(t.URL); f != "" && (o.Account == "" || o.Account == f) {
+				cands = append(cands, t)
+			}
+		}
+		if len(cands) == 0 {
+			return "", "", st, fmt.Errorf("no Outlook mail tab is open. Open one with `edgeai mail open` (%s; `mail open personal` = %s), sign in, then retry",
+				MailWorkURL, MailPersonalURL)
+		}
+		pick := cands[0]
+		for _, t := range cands {
+			if t.Selected {
+				pick = t
+			}
+		}
+		id = pick.targetID
+		if sid, err = b.session(id); err != nil {
+			return
+		}
+	}
+	if err = b.teamsVisible(sid, id); err != nil { // generic: brings the tab to the front
+		return
+	}
+	deadline := time.Now().Add(45 * time.Second)
+	for {
+		err = b.mailCall(sid, "state()", &st)
+		if err == nil && st.SignedIn {
+			return
+		}
+		if time.Now().After(deadline) {
+			if err != nil {
+				return
+			}
+			if MailFlavor(st.URL) == "" {
+				return "", "", st, fmt.Errorf("the tab is not on Outlook mail (it is at %s). Sign in there once, then retry", st.Host)
+			}
+			return "", "", st, errors.New("Outlook did not finish loading in 45s (no folder pane found). Check the tab with `edgeai screenshot`")
+		}
+		b.tick(sid, 500*time.Millisecond)
+	}
+}
+
+// MailOpen opens an Outlook tab ("work" or "personal") and waits for it to load.
+func (b *Browser) MailOpen(account string) (map[string]any, error) {
+	u := map[string]string{"": MailWorkURL, "work": MailWorkURL, "personal": MailPersonalURL}[account]
+	if u == "" {
+		return nil, errors.New("mail open: say work (outlook.cloud.microsoft) or personal (outlook.live.com)")
+	}
+	t, err := b.NewTab(u)
+	if err != nil {
+		return nil, err
+	}
+	st, err := b.MailStatus(MailOpts{Tab: t.ID})
+	if err != nil {
+		return map[string]any{"tab": t, "error": err.Error()}, nil
+	}
+	return st, nil
+}
+
+// MailStatus reports which Outlook tab is used and its state.
+func (b *Browser) MailStatus(o MailOpts) (map[string]any, error) {
+	_, id, st, err := b.mailTab(o)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"tab": shortID(id), "account": MailFlavor(st.URL), "host": st.Host,
+		"folder": st.Folder, "searching": st.Searching, "signedIn": st.SignedIn}, nil
+}
+
+// MailFolders lists the folder pane (optionally only folders matching filter).
+func (b *Browser) MailFolders(o MailOpts, filter string) (map[string]any, error) {
+	sid, _, st, err := b.mailTab(o)
+	if err != nil {
+		return nil, err
+	}
+	var fs []MailFolder
+	if err := b.mailCall(sid, "folders()", &fs); err != nil {
+		return nil, err
+	}
+	if filter != "" {
+		f := foldText(filter)
+		var keep []MailFolder
+		for _, x := range fs {
+			if strings.Contains(foldText(x.Path), f) {
+				keep = append(keep, x)
+			}
+		}
+		fs = keep
+	}
+	if fs == nil {
+		fs = []MailFolder{}
+	}
+	return map[string]any{"account": MailFlavor(st.URL), "folders": fs,
+		"next": "list one with `mail list <index|name>`; folders that are collapsed in Outlook's pane are not listed"}, nil
+}
+
+// mailSettle waits until the message list stops changing.
+func (b *Browser) mailSettle(sid string, max time.Duration) error {
+	type sig struct {
+		Sig  string
+		Rows int
+		Busy bool
+	}
+	end := time.Now().Add(max)
+	var prev sig
+	stable := 0
+	for time.Now().Before(end) {
+		var s sig
+		if err := b.mailCall(sid, "listSig()", &s); err != nil {
+			return err
+		}
+		if !s.Busy && s.Sig == prev.Sig {
+			if stable++; stable >= 2 {
+				return nil
+			}
+		} else {
+			stable = 0
+		}
+		prev = s
+		b.tick(sid, 450*time.Millisecond)
+	}
+	return nil
+}
+
+func (b *Browser) mailExitSearch(sid string) error {
+	if err := b.mailCall(sid, "exitSearch()", nil); err != nil {
+		return err
+	}
+	return b.mailSettle(sid, 8*time.Second)
+}
+
+// mailOpenFolder opens a folder (index, id, name or path) and waits for its list.
+func (b *Browser) mailOpenFolder(sid, spec string) (MailFolder, error) {
+	arg := map[string]any{"text": spec}
+	if n, err := strconv.Atoi(spec); err == nil && n >= 0 && len(spec) <= 3 {
+		arg = map[string]any{"index": n}
+	}
+	var r struct {
+		OK         bool
+		Folder     MailFolder
+		Error      string
+		Candidates []string
+	}
+	if err := b.mailCall(sid, "openFolder("+jsArg(arg)+")", &r); err != nil {
+		return r.Folder, err
+	}
+	if !r.OK {
+		msg := fmt.Sprintf("folder %q: %s", spec, r.Error)
+		if len(r.Candidates) > 0 {
+			msg += ". Candidates:\n  " + strings.Join(r.Candidates, "\n  ")
+		}
+		return r.Folder, errors.New(msg)
+	}
+	return r.Folder, b.mailSettle(sid, 10*time.Second)
+}
+
+// mailPrepare leaves search mode and opens o.Folder when asked.
+func (b *Browser) mailPrepare(sid string, o MailOpts, st mailState) (folder string, err error) {
+	if st.Searching && (o.Folder != "") {
+		if err = b.mailExitSearch(sid); err != nil {
+			return
+		}
+	}
+	if o.Folder != "" {
+		f, e := b.mailOpenFolder(sid, o.Folder)
+		if e != nil {
+			return "", e
+		}
+		return f.Name, nil
+	}
+	return st.Folder, nil
+}
+
+// parseMailTime reads the times Outlook shows in the list and the pane, in its
+// US layout ("Mon 12/14/2026 9:30 AM"). Other locales return the zero time.
+func parseMailTime(s string) time.Time {
+	s = strings.TrimSpace(s)
+	for _, f := range []string{"Mon 1/2/2006 3:04 PM", "1/2/2006 3:04 PM", "Mon 1/2/2006 15:04", "1/2/2006 15:04", "Mon 1/2/2006"} {
+		if t, err := time.ParseInLocation(f, s, time.Local); err == nil {
+			return t
+		}
+	}
+	return time.Time{}
+}
+
+// mailCollect loads rows from the top of the list, scrolling for more, until it
+// has want rows that pass the filters, the list ends, or since is passed
+// (the list is newest first).
+func (b *Browser) mailCollect(sid string, want int, unreadOnly bool, since time.Time, deadline time.Time) ([]MailRow, string, error) {
+	if err := b.mailCall(sid, "listTop()", nil); err != nil {
+		return nil, "", err
+	}
+	b.tick(sid, 500*time.Millisecond)
+	seen := map[string]bool{}
+	out := []MailRow{}
+	pos, stale := 0, 0
+	for {
+		var rows []MailRow
+		if err := b.mailCall(sid, "rows()", &rows); err != nil {
+			return out, "", err
+		}
+		added := 0
+		for _, r := range rows {
+			if r.ID == "" || seen[r.ID] {
+				continue
+			}
+			seen[r.ID] = true
+			added++
+			r.Index = pos
+			pos++
+			if t := parseMailTime(r.Time); !t.IsZero() {
+				r.Date = t.Format(time.RFC3339)
+				if !since.IsZero() && t.Before(since) {
+					return out, "", nil
+				}
+			}
+			if unreadOnly && !r.Unread {
+				continue
+			}
+			out = append(out, r)
+			if len(out) >= want {
+				return out, "", nil
+			}
+		}
+		if time.Now().After(deadline) {
+			return out, "stopped after the time budget; raise --limit or narrow the query", nil
+		}
+		var g struct{ OK, Moved bool }
+		if err := b.mailCall(sid, "growList()", &g); err != nil {
+			return out, "", err
+		}
+		b.tick(sid, 800*time.Millisecond)
+		if added == 0 {
+			if stale++; stale >= 3 || !g.OK {
+				return out, "", nil // the end of the list
+			}
+		} else {
+			stale = 0
+		}
+	}
+}
+
+// MailList lists messages of a folder (the open one unless o.Folder names another).
+func (b *Browser) MailList(o MailOpts) (map[string]any, error) {
+	sid, _, st, err := b.mailTab(o)
+	if err != nil {
+		return nil, err
+	}
+	if st.Searching && o.Folder == "" {
+		if err = b.mailExitSearch(sid); err != nil {
+			return nil, err
+		}
+	}
+	folder, err := b.mailPrepare(sid, o, st)
+	if err != nil {
+		return nil, err
+	}
+	if o.Limit <= 0 {
+		o.Limit = 25
+	}
+	rows, note, err := b.mailCollect(sid, o.Limit, o.Unread, o.Since, time.Now().Add(mailBudget))
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]any{"account": MailFlavor(st.URL), "folder": folder, "shown": len(rows), "messages": rows,
+		"next": "read one with `mail read <index|id>`; opening an unread message can mark it as read in Outlook"}
+	var after mailState
+	if b.mailCall(sid, "state()", &after) == nil && after.FolderItems > 0 {
+		out["folderItems"], out["folderUnread"] = after.FolderItems, after.FolderUnread
+	}
+	if note != "" {
+		out["note"] = note
+	} else if len(rows) < o.Limit && !o.Unread && o.Since.IsZero() && after.FolderItems > len(rows) {
+		out["note"] = fmt.Sprintf("end of the list. Outlook groups messages into conversations, so %d rows can stand for %d messages", len(rows), after.FolderItems)
+	}
+	return out, nil
+}
+
+// mailResolve turns a read spec (index, list id, or words from sender/subject)
+// into a list id. The empty string means "the message that is open now".
+func (b *Browser) mailResolve(sid, spec string, o MailOpts) (id string, warns []string, err error) {
+	spec = strings.TrimSpace(spec)
+	if spec == "" {
+		return "", nil, nil
+	}
+	if n, e := strconv.Atoi(spec); e == nil && len(spec) <= 4 {
+		rows, _, e := b.mailCollect(sid, n+1, false, time.Time{}, time.Now().Add(mailBudget))
+		if e != nil {
+			return "", nil, e
+		}
+		for _, r := range rows {
+			if r.Index == n {
+				return r.ID, nil, nil
+			}
+		}
+		return "", nil, fmt.Errorf("the list has only %d message(s); no index %d", len(rows), n)
+	}
+	if len(spec) > 40 && !strings.ContainsAny(spec, " \t") {
+		return spec, nil, nil
+	}
+	rows, _, err := b.mailCollect(sid, 200, false, time.Time{}, time.Now().Add(mailBudget/2))
+	if err != nil {
+		return "", nil, err
+	}
+	words := strings.Fields(foldText(spec))
+	var hits []MailRow
+	for _, r := range rows {
+		hay := foldText(r.From + " " + r.Subject)
+		ok := true
+		for _, w := range words {
+			if !strings.Contains(hay, w) {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			hits = append(hits, r)
+		}
+	}
+	if len(hits) == 0 {
+		return "", nil, fmt.Errorf("no message among the first %d matches %q (try `mail search`)", len(rows), spec)
+	}
+	pick := hits[0]
+	for _, r := range hits {
+		if foldText(r.Subject) == foldText(spec) {
+			pick = r
+			break
+		}
+	}
+	if len(hits) > 1 {
+		warns = append(warns, fmt.Sprintf("%d messages match %q; showing the newest (index %d). Use `mail read <index>` for another.", len(hits), spec, pick.Index))
+	}
+	return pick.ID, warns, nil
+}
+
+// MailRead opens a message and returns its conversation. spec is an index or
+// id from `mail list`, words from the sender or subject, or empty for the
+// message that is open now.
+func (b *Browser) MailRead(o MailOpts, spec string) (*MailThread, error) {
+	sid, _, st, err := b.mailTab(o)
+	if err != nil {
+		return nil, err
+	}
+	folder, err := b.mailPrepare(sid, o, st)
+	if err != nil {
+		return nil, err
+	}
+	th := &MailThread{Account: MailFlavor(st.URL), Folder: folder}
+	id, warns, err := b.mailResolve(sid, spec, o)
+	if err != nil {
+		return nil, err
+	}
+	th.Warnings = append(th.Warnings, warns...)
+	if id != "" {
+		var r struct {
+			OK        bool
+			Error     string
+			WasUnread bool
+			Ready     bool
+		}
+		if err := b.mailCall(sid, "openRow("+jsArg(id)+")", &r); err != nil {
+			return nil, err
+		}
+		if !r.OK {
+			return nil, errors.New(r.Error)
+		}
+		th.ID = id
+		if r.WasUnread {
+			th.Warnings = append(th.Warnings, "this message was unread; Outlook may have marked it as read when it opened (its own 'mark as read' setting decides)")
+		}
+		if !r.Ready {
+			th.Warnings = append(th.Warnings, "the reading pane was still loading after 15s; the text below may be incomplete")
+		}
+	}
+	var m struct {
+		OK        bool
+		Subject   string
+		Messages  []MailMessage
+		Collapsed int
+		Fallback  string
+	}
+	if err := b.mailCall(sid, "message()", &m); err != nil {
+		return nil, err
+	}
+	if !m.OK {
+		return nil, errors.New("no reading pane found; open a message first or pass an index from `mail list`")
+	}
+	if m.Subject == "" && len(m.Messages) == 0 && m.Fallback == "" {
+		return nil, errors.New("no message is open; pass an index from `mail list`")
+	}
+	th.Subject, th.Messages, th.Collapsed, th.Text = m.Subject, m.Messages, m.Collapsed, m.Fallback
+	if th.Messages == nil {
+		th.Messages = []MailMessage{}
+	}
+	return th, nil
+}
+
+// MailSearch uses Outlook's search box (scope: the open folder, or o.Folder).
+func (b *Browser) MailSearch(o MailOpts, query string) (map[string]any, error) {
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return nil, errors.New("mail search: give the text to search for (Outlook syntax works: from:name subject:x hasattachments:yes)")
+	}
+	sid, id, st, err := b.mailTab(o)
+	if err != nil {
+		return nil, err
+	}
+	folder, err := b.mailPrepare(sid, o, st)
+	if err != nil {
+		return nil, err
+	}
+	if o.Limit <= 0 {
+		o.Limit = 25
+	}
+	if _, err := b.Type(id, "#topSearchInput", query, true, false); err != nil {
+		return nil, fmt.Errorf("search box: %w", err)
+	}
+	// Wait for results or "nothing found": the search is active and not busy,
+	// and either a list exists or a few seconds passed without one.
+	var ss struct {
+		Searching, HasList, Busy bool
+	}
+	start := time.Now()
+	for time.Since(start) < 20*time.Second {
+		b.tick(sid, 500*time.Millisecond)
+		if err := b.mailCall(sid, "searchState()", &ss); err != nil {
+			return nil, err
+		}
+		if ss.Searching && !ss.Busy && (ss.HasList || time.Since(start) > 6*time.Second) {
+			break
+		}
+	}
+	if err := b.mailSettle(sid, 10*time.Second); err != nil {
+		return nil, err
+	}
+	rows, note, err := b.mailCollect(sid, o.Limit, o.Unread, o.Since, time.Now().Add(mailBudget))
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]any{"account": MailFlavor(st.URL), "folder": folder, "query": query, "shown": len(rows), "messages": rows,
+		"scope": "the folder named above (Outlook searches the open folder); use --folder to search another",
+		"next":  "read one with `mail read <index|id>`; leave search with `mail list`"}
+	if len(rows) == 0 {
+		out["note"] = "no results in this folder"
+	} else if note != "" {
+		out["note"] = note
+	}
+	return out, nil
+}

@@ -19,7 +19,7 @@ import (
 	"edgeai/internal/nativemsg"
 )
 
-var version = "0.4.1"
+var version = "0.5.0"
 
 const usage = `edgeai %s - drive your existing Edge (real profile) over CDP, no extension.
 
@@ -71,6 +71,17 @@ Microsoft Teams (personal teams.live.com/v2, work teams.cloud.microsoft), read-o
   teams find <text>           scan the recent chats' history in the page, case/accent-insensitive
                               (--chats N recent chats, default 10; --since; --limit N per chat)
   --account personal|work picks the Teams tab when both are open.
+
+Outlook mail on the web (outlook.cloud.microsoft/mail; read-only, never sends, moves or deletes):
+  mail [status]               which Outlook tab is used, signed in, open folder
+  mail open [work|personal]   open an Outlook tab (work = outlook.cloud.microsoft, personal = outlook.live.com)
+  mail folders [filter]       folder pane: index, name, path, items, unread
+  mail list [folder]          messages, newest first: index, id, from, subject, time, unread, attachments
+                              (--folder X, --limit N default 25, --unread, --since 2025-01-31|7d)
+  mail read [index|id|text]   a message with its conversation as a transcript (--json); empty = the open one.
+                              Opening an unread message can mark it read, per your Outlook setting
+  mail search <query>         Outlook's search box in the open folder (--folder X; from:, subject:,
+                              hasattachments:yes work); same options as list
 
 Bookmarks (Edge favorites, read from the profile's Bookmarks file; Edge need not run to list):
   bookmarks [query]           list bookmarks: index, title, url, folder, added; query = words
@@ -139,11 +150,13 @@ func main() {
 	thread := fs.String("thread", "", "")
 	profile := fs.String("profile", os.Getenv("EDGE_PROFILE"), "")
 	newTab := fs.Bool("new-tab", false, "")
+	folder := fs.String("folder", "", "")
+	unread := fs.Bool("unread", false, "")
 
 	// Allow flags anywhere: split argv into flags and positionals.
 	var flagArgs, pos []string
 	boolFlags := map[string]bool{"allow-eval": true, "submit": true, "append": true, "full": true, "force": true,
-		"main": true, "no-session": true, "foreground": true, "version": true, "help": true, "h": true, "json": true, "new-tab": true}
+		"main": true, "no-session": true, "foreground": true, "version": true, "help": true, "h": true, "json": true, "new-tab": true, "unread": true}
 	argv := os.Args[1:]
 	for i := 0; i < len(argv); i++ {
 		a := argv[i]
@@ -269,7 +282,7 @@ func main() {
 	req := cmds.Request{Cmd: cmd, Args: rest, Tab: *tab, Force: *force, Submit: *submit, Append: *appendText,
 		Full: *full, Main: *mainOnly, Selector: *selector, Max: *maxChars, Limit: *limit, Chars: *chars, OnDialog: *onDialog,
 		Account: *account, Since: *since, Pages: *pages, Kind: *kind, Chats: *nChats, JSON: *asJSON, Thread: *thread,
-		Profile: *profile, NewTab: *newTab}
+		Profile: *profile, NewTab: *newTab, Folder: *folder, Unread: *unread}
 	switch cmd {
 	case "eval":
 		if *file != "" {

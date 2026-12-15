@@ -126,7 +126,7 @@ Delete `.tools\` to remove it completely.
 - **VS Code (Copilot agent mode)**: copy `config\vscode-mcp.example.json` to `.vscode\mcp.json`.
 - **Clone mode**: see `config\clone-mode.example.json`.
 
-Tools: `edge_status, edge_tabs, edge_select_tab, edge_new_tab, edge_close_tab, edge_navigate, edge_back, edge_snapshot, edge_text, edge_query, edge_click, edge_type, edge_press, edge_scroll, edge_wait_for, edge_dialog, edge_screenshot`, the Microsoft Teams readers `teams_chats, teams_read, teams_search, teams_find` (see *Microsoft Teams*), plus `edge_evaluate` when enabled (see below).
+Tools: `edge_status, edge_tabs, edge_select_tab, edge_new_tab, edge_close_tab, edge_navigate, edge_back, edge_snapshot, edge_text, edge_query, edge_click, edge_type, edge_press, edge_scroll, edge_wait_for, edge_dialog, edge_screenshot`, the Microsoft Teams readers `teams_chats, teams_read, teams_search, teams_find` (see *Microsoft Teams*), the Outlook mail readers `mail_folders, mail_list, mail_search, mail_read` (see *Outlook mail*), the bookmark tools `edge_bookmarks, edge_open_bookmark`, plus `edge_evaluate` when enabled (see below).
 
 The agent's usual loop is: `edge_snapshot` → choose a `[ref]` → `edge_click` / `edge_type` → read the feedback → snapshot again.
 
@@ -236,6 +236,42 @@ edgeai --endpoint http://127.0.0.1:9334 teams chats
 
 Work chats can hold confidential company and customer data. Point this only at accounts and conversations you are allowed to process this way; see *Security and compliance*.
 
+## Outlook mail
+
+Read mail from Outlook on the web, in a tab that is already signed in. It supports the new Outlook at `https://outlook.cloud.microsoft/mail/` (also `outlook.office.com` and `outlook.office365.com`), which is what Microsoft 365 work and school accounts use, and `https://outlook.live.com/mail/` for personal accounts. The work app was tested live; personal Outlook shares the app but has not been tested.
+
+```powershell
+edgeai mail                                   # which Outlook tab is used, signed in, open folder
+edgeai mail open                              # open an Outlook tab (open personal = outlook.live.com); sign in once if asked
+edgeai mail folders                           # folder pane: index, name, path, items, unread
+edgeai mail list                              # the open folder, newest first (first 25)
+edgeai mail list "Sent Items" --limit 100     # another folder: index, id, name or Parent/Child
+edgeai mail list inbox --unread --since 3d    # only unread, only recent (2025-01-31, 7d, 12h, 2w)
+edgeai mail read 3                            # message 3 of the list, with its conversation, as a transcript
+edgeai mail read "weekly huddle"              # or words from the sender or subject (the newest match)
+edgeai mail read                              # the message that is open now (--json for structured data)
+edgeai mail search "from:anna invoice" --folder inbox    # Outlook's search box; hasattachments:yes etc. work
+```
+
+**What you get**
+- **`list` and `search`** return one row per message: `index`, stable `id`, `from` and `fromEmail`, `subject`, `time` (as Outlook shows it) and `date` (RFC 3339, when the time could be parsed), `preview`, `unread`, `attachments`, `flagged`. Indexes count from the top of the list and do not change when you filter with `--unread` or `--since`.
+- **`read`** prints each message of the conversation Outlook shows expanded: from, to, cc, date, attachments (type, name, size) and the text. Safe Links wrappers in links are replaced by the real URL. Older messages that Outlook shows folded are not read; the transcript says how many.
+- **Conversations:** Outlook groups messages into conversations, so a folder can show fewer rows than its item count; the output says so when the list ends early.
+- **Search scope** is one folder: the open one, or `--folder`. This is Outlook's own default; there is no all-folders search yet.
+- **MCP:** `mail_folders`, `mail_list`, `mail_search` and `mail_read` (`message`, `folder`, `json`).
+
+**What it never does.** It reads only. It never sends, replies, moves, deletes, flags or marks mail. It drives the tab the way a user would (click a folder, scroll the list, use the search box) and reads what Outlook renders; it does not read tokens or call the Graph or OWA APIs.
+
+**One side effect you should know about.** Opening an *unread* message in Outlook can mark it as read, depending on your own Outlook setting for that. `read` warns when the message was unread. `list`, `search` and `folders` never open a message, so use them (the `preview` is in the row) when that matters. The tab's view changes too: the open folder, the search box and the selected message.
+
+**Not available in the Edge extension.** The monitor extension's allow-list does not include `mail`, so only the CLI and MCP can read mail.
+
+**Layout notes.** Outlook's class names are generated and change, so none are used. The parser relies on roles and attributes (`data-folder-name`, `data-convid`, `role=document`, `data-testid=RecipientWell`) and on the position of items within a row. Some labels it reads are in English ("Unread", "Has attachments", "Exit search"); a differently localised Outlook may need adjustments.
+
+**Two accounts.** Use one clone per account, as described under *Microsoft Teams* (`Start-EdgeClone.ps1 -ProfileName ... -CloneDir ... -Port ...`, then `edgeai --endpoint http://127.0.0.1:<port> mail ...`).
+
+Mail holds confidential company and customer data. Point this only at mailboxes and messages you are allowed to process this way; see *Security and compliance*.
+
 ## Bookmarks (favorites)
 
 Bookmarks are read straight from the profile's `Bookmarks` file, so listing them needs no page and works even when Edge is closed. Only opening one goes through the browser.
@@ -276,7 +312,9 @@ A target can be a snapshot ref (`12`), `text=Some label`, or a CSS selector (`#e
 cmd/edgeai/          CLI + entry point
 internal/cdp/        WebSocket client, CDP connection, endpoint discovery
 internal/browser/    tabs, snapshot/refs, input, screenshots, feedback/events, query/eval (+ tests);
-                     teams.go + teamslib.go: Microsoft Teams chats/channels/search readers
+                     teams.go + teamslib.go: Microsoft Teams chats/channels/search readers;
+                     outlook.go + outlooklib.go: Outlook on the web folders/list/read/search;
+                     bookmarks.go: Edge bookmarks from the profile's Bookmarks file
 internal/cmds/       command layer shared by CLI, MCP and the session
 internal/daemon/     edgeai serve: local session server, client, background start (+ tests)
 internal/mcp/        MCP JSON-RPC stdio server (+ tests)

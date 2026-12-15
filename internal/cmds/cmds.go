@@ -42,6 +42,10 @@ type Request struct {
 	// bookmarks
 	Profile string `json:"profile,omitempty"` // profile folder, e.g. Default, "Profile 1"
 	NewTab  bool   `json:"newTab,omitempty"`  // bookmarks open: in a new tab
+
+	// mail
+	Folder string `json:"folder,omitempty"` // mail: folder to open first (index, id, name, Parent/Child)
+	Unread bool   `json:"unread,omitempty"` // mail list/search: only unread messages
 }
 
 // Image is a binary (PNG) result.
@@ -187,6 +191,8 @@ func Run(b *browser.Browser, r Request) (any, error) {
 		return b.Eval(r.Tab, code, r.Max)
 	case "teams":
 		return runTeams(b, r)
+	case "mail":
+		return runMail(b, r)
 	case "bookmarks":
 		if arg(r, 0) == "open" {
 			return b.BookmarkOpen(r.Profile, strings.Join(r.Args[1:], " "), r.Tab, r.NewTab)
@@ -231,4 +237,44 @@ func runTeams(b *browser.Browser, r Request) (any, error) {
 		return b.TeamsFind(o, rest)
 	}
 	return nil, fmt.Errorf("teams: unknown subcommand %q (status, open, chats, read, search, find)", sub)
+}
+
+// runMail handles `mail <sub> [args]` (Outlook on the web helpers, read-only).
+func runMail(b *browser.Browser, r Request) (any, error) {
+	since, err := browser.ParseSince(r.Since)
+	if err != nil {
+		return nil, err
+	}
+	switch r.Account {
+	case "", "personal", "work":
+	default:
+		return nil, errors.New("--account must be work or personal")
+	}
+	o := browser.MailOpts{Tab: r.Tab, Account: r.Account, Limit: r.Limit, Since: since, Folder: r.Folder, Unread: r.Unread}
+	sub, rest := arg(r, 0), ""
+	if len(r.Args) > 1 {
+		rest = strings.Join(r.Args[1:], " ")
+	}
+	switch sub {
+	case "", "status":
+		return b.MailStatus(o)
+	case "open":
+		return b.MailOpen(rest)
+	case "folders":
+		return b.MailFolders(o, rest)
+	case "list":
+		if o.Folder == "" {
+			o.Folder = rest // `mail list inbox`
+		}
+		return b.MailList(o)
+	case "read":
+		th, err := b.MailRead(o, rest)
+		if err != nil || r.JSON {
+			return th, err
+		}
+		return th.Transcript(), nil
+	case "search":
+		return b.MailSearch(o, rest)
+	}
+	return nil, fmt.Errorf("mail: unknown subcommand %q (status, open, folders, list, read, search)", sub)
 }
