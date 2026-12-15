@@ -125,6 +125,7 @@ Delete `.tools\` to remove it completely.
 - **Claude Desktop**: merge `config\claude_desktop_config.example.json` into `%APPDATA%\Claude\claude_desktop_config.json`.
 - **VS Code (Copilot agent mode)**: copy `config\vscode-mcp.example.json` to `.vscode\mcp.json`.
 - **Clone mode**: see `config\clone-mode.example.json`.
+- **Load the endpoint from `.env`**: `.vscode\mcp.json` runs `scripts\Start-EdgeAIMCP.ps1`, which loads the repo's `.env` (e.g. `EDGE_CDP_ENDPOINT=http://127.0.0.1:9333`) and then starts `edgeai mcp`. Variables already set in the client's `env` block or shell take precedence. Use `-EnvFile <path>` or `-AllowEval` as extra args after the script path.
 
 Tools: `edge_status, edge_tabs, edge_select_tab, edge_new_tab, edge_close_tab, edge_navigate, edge_back, edge_snapshot, edge_text, edge_query, edge_click, edge_type, edge_press, edge_scroll, edge_wait_for, edge_dialog, edge_screenshot`, the Microsoft Teams readers `teams_chats, teams_read, teams_search, teams_find` (see *Microsoft Teams*), the Outlook mail readers `mail_folders, mail_list, mail_search, mail_read` (see *Outlook mail*), the bookmark tools `edge_bookmarks, edge_open_bookmark`, plus `edge_evaluate` when enabled (see below).
 

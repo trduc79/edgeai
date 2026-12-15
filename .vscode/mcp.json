@@ -1,0 +1,16 @@
+{
+  "servers": {
+    "edge": {
+      "type": "stdio",
+      "command": "powershell.exe",
+      "args": [
+        "-NoProfile",
+        "-NoLogo",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "${workspaceFolder}\\scripts\\Start-EdgeAIMCP.ps1"
+      ]
+    }
+  }
+}
