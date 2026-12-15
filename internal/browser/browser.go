@@ -4,6 +4,7 @@
 package browser
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -26,11 +27,17 @@ type Browser struct {
 	Timeout  time.Duration // per-command timeout
 	Endpoint string
 	Source   string
+	// OnDialog answers JS dialogs opened by an action: "accept", "dismiss", or ""
+	// to leave them open for an explicit Dialog() call (needs a persistent
+	// connection, e.g. MCP mode: a new connection cannot see an older dialog).
+	OnDialog string
 
 	mu       sync.Mutex
 	conn     *cdp.Conn
 	sessions map[string]string // targetId -> sessionId
 	selected string            // targetId
+	ev       *events
+	enabled  map[string]bool // sessionId -> feedback domains enabled
 }
 
 // Tab describes one open tab.
@@ -44,7 +51,7 @@ type Tab struct {
 }
 
 func New(o cdp.Options) *Browser {
-	return &Browser{Opts: o, Timeout: 30 * time.Second, sessions: map[string]string{}}
+	return &Browser{Opts: o, Timeout: 30 * time.Second, sessions: map[string]string{}, ev: newEvents(), enabled: map[string]bool{}}
 }
 
 func (b *Browser) ctx() (context.Context, context.CancelFunc) {
@@ -60,6 +67,8 @@ func (b *Browser) Connect() (*cdp.Conn, error) {
 		case <-b.conn.Done():
 			b.conn = nil
 			b.sessions = map[string]string{}
+			b.ev = newEvents()
+			b.enabled = map[string]bool{}
 		default:
 			return b.conn, nil
 		}
@@ -71,8 +80,20 @@ func (b *Browser) Connect() (*cdp.Conn, error) {
 	// 60s: in attach mode Edge may ask the user to allow the connection.
 	c, err := cdp.Dial(ws, 60*time.Second)
 	if err != nil {
-		return nil, fmt.Errorf("connect %s: %w", ws, err)
+		hint := ""
+		msg := err.Error()
+		switch {
+		case strings.Contains(msg, "refused") || strings.Contains(msg, "actively refused"):
+			hint = "\nHint: nothing is listening. " + src + " is probably stale: Edge was closed or debugging was switched off. " +
+				"Re-enable it (edge://inspect/#remote-debugging) or relaunch the clone."
+		case strings.Contains(msg, "timeout") || strings.Contains(msg, "deadline"):
+			hint = "\nHint: Edge did not accept the connection in time. In attach mode, look for an \"Allow remote debugging?\" prompt in Edge."
+		case strings.Contains(msg, "HTTP 403") || strings.Contains(msg, "HTTP 4"):
+			hint = "\nHint: Edge refused the connection (the prompt was declined, or policy blocks remote debugging)."
+		}
+		return nil, fmt.Errorf("connect %s: %w%s", ws, err, hint)
 	}
+	c.Subscribe(b.ev.handle)
 	b.conn, b.Endpoint, b.Source = c, ws, src
 	if b.selected == "" {
 		b.selected = loadSelected()
@@ -99,6 +120,33 @@ func (b *Browser) call(session, method string, params, out any) error {
 	defer cancel()
 	return c.Call(ctx, session, method, params, out)
 }
+
+// callWatch is call() for commands that a JavaScript dialog can block (input
+// events, insertText, evaluate). If a dialog opens while waiting, it returns at
+// once with errDialogOpened instead of hanging until the dialog is answered.
+func (b *Browser) callWatch(sid, method string, params, out any) error {
+	c, err := b.Connect()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := b.ctx()
+	done := make(chan error, 1)
+	go func() { done <- c.Call(ctx, sid, method, params, out); cancel() }()
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case err := <-done:
+			return err
+		case <-tick.C:
+			if b.ev.dialog(sid) != nil {
+				return errDialogOpened // the pending call finishes when the dialog closes
+			}
+		}
+	}
+}
+
+var errDialogOpened = errors.New("a dialog opened")
 
 // Version returns the browser product string.
 func (b *Browser) Version() (string, error) {
@@ -131,6 +179,39 @@ func (b *Browser) Tabs() ([]Tab, error) {
 		tabs[i].Selected = tabs[i].targetID == sel
 	}
 	return tabs, nil
+}
+
+type rawTarget struct {
+	TargetID, Type, Title, URL string
+	OpenerID                   string `json:"openerId"`
+}
+
+func (b *Browser) rawTargets() ([]rawTarget, error) {
+	var r struct {
+		TargetInfos []rawTarget `json:"targetInfos"`
+	}
+	err := b.call("", "Target.getTargets", nil, &r)
+	return r.TargetInfos, err
+}
+
+func (b *Browser) targetURL(id string) (string, error) {
+	var r struct {
+		TargetInfo rawTarget `json:"targetInfo"`
+	}
+	err := b.call("", "Target.getTargetInfo", map[string]any{"targetId": id}, &r)
+	return r.TargetInfo.URL, err
+}
+
+// Mode tells whether we are attached to the real profile, a clone, or an explicit endpoint.
+func (b *Browser) Mode() string {
+	if b.Source == "explicit" || b.Source == "" {
+		return "explicit endpoint"
+	}
+	def, _ := cdp.DefaultUserDataDir(cdp.Options{}.FromEnv().Channel)
+	if strings.EqualFold(filepath.Clean(filepath.Dir(b.Source)), filepath.Clean(def)) {
+		return "attach (your real profile)"
+	}
+	return "separate user-data-dir (clone/test profile)"
 }
 
 func shortID(id string) string {
@@ -178,12 +259,53 @@ func (b *Browser) resolve(tab string) (string, error) {
 	return "", fmt.Errorf("no tab with id %q", tab)
 }
 
+// enable turns on the domains that feed per-action feedback. Page.enable comes
+// first because it re-reports a dialog that is already open; the others can stall
+// while a dialog blocks the page, so they are retried later in that case.
+func (b *Browser) enable(sid string) error {
+	b.mu.Lock()
+	done := b.enabled[sid]
+	b.mu.Unlock()
+	if done || b.ev.dialog(sid) != nil {
+		return nil
+	}
+	for _, m := range []string{"Page.enable", "Runtime.enable", "Log.enable", "Network.enable"} {
+		if err := b.callT(sid, m, nil, nil, 3*time.Second); err != nil {
+			if b.ev.dialog(sid) != nil {
+				return nil
+			}
+			if strings.Contains(err.Error(), "deadline") {
+				return errBlocked
+			}
+			return err
+		}
+	}
+	b.mu.Lock()
+	b.enabled[sid] = true
+	b.mu.Unlock()
+	return nil
+}
+
+var errBlocked = errors.New("this tab is not responding. Most likely a JavaScript dialog (alert/confirm/prompt) " +
+	"opened before this connection is blocking it, or a script is stuck. If Edge shows a dialog, answer it there; " +
+	"otherwise close the tab (`close <tab>`) or select another one")
+
+func (b *Browser) callT(sid, method string, params, out any, d time.Duration) error {
+	c, err := b.Connect()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), d)
+	defer cancel()
+	return c.Call(ctx, sid, method, params, out)
+}
+
 func (b *Browser) session(targetID string) (string, error) {
 	b.mu.Lock()
 	s, ok := b.sessions[targetID]
 	b.mu.Unlock()
 	if ok {
-		return s, nil
+		return s, b.enable(s)
 	}
 	var r struct {
 		SessionID string `json:"sessionId"`
@@ -194,7 +316,8 @@ func (b *Browser) session(targetID string) (string, error) {
 	b.mu.Lock()
 	b.sessions[targetID] = r.SessionID
 	b.mu.Unlock()
-	return r.SessionID, nil
+	b.ev.track(r.SessionID, targetID)
+	return r.SessionID, b.enable(r.SessionID)
 }
 
 // on resolves a tab and returns its session.
@@ -245,8 +368,13 @@ func (b *Browser) NewTab(url string) (Tab, error) {
 	}
 	b.selected = r.TargetID
 	saveSelected(r.TargetID)
-	if sid, err := b.session(r.TargetID); err == nil {
-		b.waitLoad(sid, 30*time.Second)
+	sid, err := b.session(r.TargetID)
+	if err == nil {
+		if url != "about:blank" {
+			b.waitFresh(sid, 30*time.Second)
+		} else {
+			b.waitLoad(sid, 5*time.Second)
+		}
 	}
 	return b.tabInfo(r.TargetID)
 }
@@ -268,67 +396,91 @@ func (b *Browser) CloseTab(tab string) (string, error) {
 }
 
 // Navigate loads url in a tab and waits for the DOM to be ready.
-func (b *Browser) Navigate(tab, url string) (Tab, error) {
-	sid, id, err := b.on(tab)
-	if err != nil {
-		return Tab{}, err
-	}
+func (b *Browser) Navigate(tab, url string) (*Feedback, error) {
 	if !regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*:`).MatchString(url) {
 		url = "https://" + url
 	}
-	var r struct {
-		ErrorText string `json:"errorText"`
-	}
-	if err := b.call(sid, "Page.navigate", map[string]any{"url": url}, &r); err != nil {
-		return Tab{}, err
-	}
-	if r.ErrorText != "" {
-		return Tab{}, fmt.Errorf("navigation failed: %s", r.ErrorText)
-	}
-	time.Sleep(150 * time.Millisecond)
-	b.waitLoad(sid, 30*time.Second)
-	return b.tabInfo(id)
+	return b.observe("navigate", tab, func(sid, _ string) (string, error) {
+		var r struct {
+			ErrorText string `json:"errorText"`
+		}
+		if err := b.call(sid, "Page.navigate", map[string]any{"url": url}, &r); err != nil {
+			return "", err
+		}
+		if r.ErrorText != "" {
+			return "", fmt.Errorf("navigation to %s failed: %s", url, r.ErrorText)
+		}
+		return "opened " + url, nil
+	})
 }
 
 // Back goes one step back in history.
-func (b *Browser) Back(tab string) (Tab, error) {
-	sid, id, err := b.on(tab)
-	if err != nil {
-		return Tab{}, err
-	}
-	var h struct {
-		CurrentIndex int `json:"currentIndex"`
-		Entries      []struct {
-			ID int `json:"id"`
-		} `json:"entries"`
-	}
-	if err := b.call(sid, "Page.getNavigationHistory", nil, &h); err != nil {
-		return Tab{}, err
-	}
-	if h.CurrentIndex == 0 {
-		return Tab{}, errors.New("no history to go back to")
-	}
-	if err := b.call(sid, "Page.navigateToHistoryEntry", map[string]any{"entryId": h.Entries[h.CurrentIndex-1].ID}, nil); err != nil {
-		return Tab{}, err
-	}
-	time.Sleep(150 * time.Millisecond)
-	b.waitLoad(sid, 30*time.Second)
-	return b.tabInfo(id)
+func (b *Browser) Back(tab string) (*Feedback, error) {
+	return b.observe("back", tab, func(sid, _ string) (string, error) {
+		var h struct {
+			CurrentIndex int `json:"currentIndex"`
+			Entries      []struct {
+				ID  int    `json:"id"`
+				URL string `json:"url"`
+			} `json:"entries"`
+		}
+		if err := b.call(sid, "Page.getNavigationHistory", nil, &h); err != nil {
+			return "", err
+		}
+		if h.CurrentIndex == 0 {
+			return "", errors.New("no history to go back to in this tab")
+		}
+		prev := h.Entries[h.CurrentIndex-1]
+		if err := b.call(sid, "Page.navigateToHistoryEntry", map[string]any{"entryId": prev.ID}, nil); err != nil {
+			return "", err
+		}
+		return "went back to " + prev.URL, nil
+	})
 }
 
-func (b *Browser) waitLoad(sid string, max time.Duration) {
+// waitFresh waits until a newly created tab has replaced its initial empty
+// document. The tab's target URL is set to the requested URL immediately, but
+// the page is still the placeholder about:blank (whose readyState is
+// "complete"), so check the document's own location.
+func (b *Browser) waitFresh(sid string, max time.Duration) bool {
 	deadline := time.Now().Add(max)
 	for time.Now().Before(deadline) {
+		if b.ev.dialog(sid) != nil {
+			return true
+		}
+		var r struct{ U, S string }
+		if err := b.evalT(sid, "({U: location.href, S: document.readyState})", &r, 3*time.Second); err == nil &&
+			r.U != "about:blank" && r.U != "" && (r.S == "complete" || r.S == "interactive") {
+			return true
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	return false
+}
+
+// waitLoad waits for readyState interactive/complete; false on timeout or dialog.
+func (b *Browser) waitLoad(sid string, max time.Duration) bool {
+	deadline := time.Now().Add(max)
+	for time.Now().Before(deadline) {
+		if b.ev.dialog(sid) != nil {
+			return true // blocked by a dialog; reported separately
+		}
 		var state string
-		if err := b.eval(sid, "document.readyState", &state); err == nil && (state == "complete" || state == "interactive") {
-			return
+		if err := b.evalT(sid, "document.readyState", &state, 3*time.Second); err == nil && (state == "complete" || state == "interactive") {
+			return true
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
+	return false
 }
 
 // eval runs JS in the page and JSON-decodes the value into out.
-func (b *Browser) eval(sid, expr string, out any) error {
+func (b *Browser) eval(sid, expr string, out any) error { return b.evalT(sid, expr, out, 0) }
+
+func (b *Browser) evalT(sid, expr string, out any, timeout time.Duration) error {
+	if d := b.ev.dialog(sid); d != nil {
+		return dialogErr(d)
+	}
 	var r struct {
 		Result struct {
 			Type        string          `json:"type"`
@@ -342,10 +494,29 @@ func (b *Browser) eval(sid, expr string, out any) error {
 			} `json:"exception"`
 		} `json:"exceptionDetails"`
 	}
-	err := b.call(sid, "Runtime.evaluate", map[string]any{
-		"expression": expr, "returnByValue": true, "awaitPromise": true, "userGesture": true,
-	}, &r)
+	params := map[string]any{"expression": expr, "returnByValue": true, "awaitPromise": true, "userGesture": true}
+	var err error
+	if timeout > 0 {
+		c, cerr := b.Connect()
+		if cerr != nil {
+			return cerr
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		err = c.Call(ctx, sid, "Runtime.evaluate", params, &r)
+		cancel()
+	} else {
+		err = b.callWatch(sid, "Runtime.evaluate", params, &r)
+	}
 	if err != nil {
+		if d := b.ev.dialog(sid); d != nil {
+			if errors.Is(err, errDialogOpened) {
+				return fmt.Errorf("the script opened a %s dialog: %q. Answer it with dialog accept|dismiss", d.Type, d.Message)
+			}
+			return dialogErr(d)
+		}
+		if strings.Contains(err.Error(), "deadline") {
+			return fmt.Errorf("%w (the page is not responding: busy script, or a blocking dialog)", err)
+		}
 		return err
 	}
 	if r.ExceptionDetails != nil {
@@ -366,35 +537,136 @@ func (b *Browser) eval(sid, expr string, out any) error {
 	return json.Unmarshal(r.Result.Value, out)
 }
 
-// Eval runs arbitrary JS. Statements containing `return` are wrapped in an async function.
-func (b *Browser) Eval(tab, expr string) (any, error) {
+// EvalResult is what Eval reports.
+type EvalResult struct {
+	OK        bool     `json:"ok"`
+	Type      string   `json:"type,omitempty"`
+	Value     any      `json:"value,omitempty"`
+	Error     string   `json:"error,omitempty"`
+	Logs      []string `json:"console,omitempty"`
+	Truncated bool     `json:"truncated,omitempty"`
+	URL       string   `json:"url"`
+	Navigated string   `json:"navigatedTo,omitempty"`
+}
+
+var evalLine = regexp.MustCompile(`edgeai-eval\.js:(\d+):(\d+)`)
+
+// fixLines maps wrapper line numbers back to the user's code (which starts on
+// line 2) and drops stack frames that point into the wrapper itself.
+func fixLines(s string, userLines int) string {
+	var out []string
+	for _, ln := range strings.Split(s, "\n") {
+		if p := evalLine.FindStringSubmatch(ln); p != nil {
+			n, _ := strconv.Atoi(p[1])
+			if n-1 < 1 || n-1 > userLines {
+				continue // wrapper frame
+			}
+			ln = evalLine.ReplaceAllString(ln, fmt.Sprintf("your code line %d:%s", n-1, p[2]))
+		}
+		out = append(out, ln)
+	}
+	return strings.Join(out, "\n")
+}
+
+// Eval runs JavaScript in the page. code may be an expression ("document.title")
+// or statements with return ("const a = ...; return a.length"). await works.
+// Results are made JSON-safe (DOM elements are described), console output is
+// captured, and the value is cut to maxChars of JSON.
+func (b *Browser) Eval(tab, code string, maxChars int) (*EvalResult, error) {
+	sid, id, err := b.on(tab)
+	if err != nil {
+		return nil, err
+	}
+	if maxChars <= 0 {
+		maxChars = 20000
+	}
+	var r EvalResult
+	userLines := strings.Count(code, "\n") + 1
+	before, _ := b.targetURL(id)
+	asExpr := !regexp.MustCompile(`(^|[;{}\s])return\b`).MatchString(code)
+	err = b.eval(sid, evalWrap(code, asExpr), &r)
+	if err != nil && asExpr && strings.Contains(err.Error(), "SyntaxError") {
+		// Not an expression: run it as statements.
+		r = EvalResult{}
+		err = b.eval(sid, evalWrap(code, false), &r)
+	}
+	if err != nil {
+		return nil, errors.New(fixLines(err.Error(), userLines))
+	}
+	r.Error = fixLines(r.Error, userLines)
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(r.Value)
+	if raw := []rune(strings.TrimSpace(buf.String())); len(raw) > maxChars {
+		r.Value = string(raw[:maxChars]) + "…"
+		r.Truncated = true
+	}
+	if m, ok := r.Value.(map[string]any); ok && m["$undefined"] == true {
+		r.Value = nil
+		r.Type = "undefined"
+	}
+	r.URL, _ = b.targetURL(id)
+	if r.URL == before {
+		time.Sleep(300 * time.Millisecond) // a navigation the script started may commit a moment later
+		r.URL, _ = b.targetURL(id)
+	}
+	if r.URL != before {
+		r.Navigated = r.URL
+		b.waitLoad(sid, 15*time.Second)
+	}
+	return &r, nil
+}
+
+// Query returns structured data for elements matching a CSS selector (read-only):
+// tag, text, href/src/value, id, plus any requested attributes ("html" = outerHTML).
+func (b *Browser) Query(tab, selector string, attrs []string, limit int) (any, error) {
 	sid, _, err := b.on(tab)
 	if err != nil {
 		return nil, err
 	}
-	if regexp.MustCompile(`\breturn\b`).MatchString(expr) {
-		expr = "(async () => {" + expr + "})()"
+	if limit <= 0 {
+		limit = 50
 	}
-	var v any
-	err = b.eval(sid, expr, &v)
-	return v, err
+	if attrs == nil {
+		attrs = []string{}
+	}
+	sj, _ := json.Marshal(selector)
+	aj, _ := json.Marshal(attrs)
+	var out map[string]any
+	if err := b.eval(sid, fmt.Sprintf("(%s)(%s, %s, %d)", queryJS, sj, aj, limit), &out); err != nil {
+		return nil, err
+	}
+	if e, ok := out["error"].(string); ok {
+		return nil, errors.New(e)
+	}
+	return out, nil
 }
 
-// Text returns the page's visible text (truncated).
-func (b *Browser) Text(tab string, maxChars int) (string, error) {
+// Text returns the page's visible text (truncated). main=true keeps only the main
+// content (<article>/<main>), dropping menus, footers and ads where the page marks them.
+func (b *Browser) Text(tab string, maxChars int, main bool) (string, error) {
 	sid, id, err := b.on(tab)
 	if err != nil {
 		return "", err
 	}
-	var s string
-	if err := b.eval(sid, "document.body ? document.body.innerText : ''", &s); err != nil {
+	var r struct{ Root, Text string }
+	if main {
+		err = b.eval(sid, mainTextJS+"()", &r)
+	} else {
+		r.Root = "body"
+		err = b.eval(sid, "document.body ? document.body.innerText : ''", &r.Text)
+	}
+	if err != nil {
 		return "", err
 	}
-	if maxChars > 0 && len(s) > maxChars {
-		s = s[:maxChars] + "\n…[truncated]"
+	s := r.Text
+	total := len([]rune(s))
+	if maxChars > 0 && total > maxChars {
+		s = string([]rune(s)[:maxChars]) + fmt.Sprintf("\n…[truncated: %d of %d chars shown]", maxChars, total)
 	}
 	t, _ := b.tabInfo(id)
-	return fmt.Sprintf("URL: %s\nTitle: %s\n\n%s", t.URL, t.Title, s), nil
+	return fmt.Sprintf("URL: %s\nTitle: %s\nContent root: %s (%d chars)\n\n%s", t.URL, t.Title, r.Root, total, s), nil
 }
 
 // Snapshot lists headings and interactive elements with refs usable by Click/Type.
@@ -415,79 +687,174 @@ func (b *Browser) Snapshot(tab string, limit int) (string, error) {
 		t.URL, t.Title, strings.Join(lines, "\n")), nil
 }
 
-type point struct {
-	X, Y  float64
-	Found bool
-	Desc  string
+type located struct {
+	Found, BadSelector, Disabled, Visible, Covered, OffScreen, NewTab bool
+	Count                                                             int
+	X, Y                                                              float64
+	Desc, Tag, CoverDesc, CoverText                                   string
+	CoverControls                                                     []string
 }
 
-// locate scrolls the target into view and returns its centre in CSS pixels.
-func (b *Browser) locate(sid, target string) (point, error) {
-	var p point
+// locate scrolls the target into view and finds a point where a click really lands on it.
+func (b *Browser) locate(sid, target string) (located, error) {
+	var p located
 	t, _ := json.Marshal(target)
 	if err := b.eval(sid, fmt.Sprintf("(%s)(%s)", locateJS, t), &p); err != nil {
 		return p, err
 	}
 	if !p.Found {
-		return p, fmt.Errorf("element not found: %s (take a new snapshot; refs reset when the page changes)", target)
+		if p.BadSelector {
+			return p, fmt.Errorf("invalid target %q: use a snapshot ref (\"12\"), \"text=...\", or a valid CSS selector", target)
+		}
+		return p, fmt.Errorf("element not found: %s. Take a new snapshot (refs reset when the page changes) or check the tab with `tabs`", target)
 	}
 	return p, nil
 }
 
-// Click performs a real mouse click on a ref ("12"), CSS selector, or "text=..." target.
-func (b *Browser) Click(tab, target string) (string, error) {
-	sid, _, err := b.on(tab)
-	if err != nil {
-		return "", err
+func (p located) warnings() []string {
+	var w []string
+	if p.Count > 1 {
+		w = append(w, fmt.Sprintf("target matched %d elements; used the first (%s). Use a snapshot ref to be precise", p.Count, p.Desc))
 	}
-	p, err := b.locate(sid, target)
-	if err != nil {
-		return "", err
+	if !p.Visible {
+		w = append(w, "element is not visible (zero size or hidden)")
 	}
-	for _, ev := range []map[string]any{
-		{"type": "mouseMoved", "x": p.X, "y": p.Y},
-		{"type": "mousePressed", "x": p.X, "y": p.Y, "button": "left", "clickCount": 1},
-		{"type": "mouseReleased", "x": p.X, "y": p.Y, "button": "left", "clickCount": 1},
-	} {
-		if err := b.call(sid, "Input.dispatchMouseEvent", ev, nil); err != nil {
-			return "", err
-		}
-	}
-	return "clicked " + p.Desc, nil
+	return w
 }
 
-// Type focuses target, replaces its content (unless appendText) and types text.
-func (b *Browser) Type(tab, target, text string, submit, appendText bool) (string, error) {
-	sid, _, err := b.on(tab)
-	if err != nil {
-		return "", err
+func coveredErr(target string, p located) error {
+	msg := fmt.Sprintf("click blocked: %s (%s) is covered by %s", target, p.Desc, p.CoverDesc)
+	if p.CoverText != "" {
+		msg += fmt.Sprintf("\ncovering layer says: %q", p.CoverText)
 	}
-	p, err := b.locate(sid, target)
-	if err != nil {
-		return "", err
+	if len(p.CoverControls) > 0 {
+		msg += "\nits controls (refs you can click now):\n  " + strings.Join(p.CoverControls, "\n  ")
 	}
-	t, _ := json.Marshal(target)
-	if err := b.eval(sid, fmt.Sprintf("(%s)(%s, %v)", focusJS, t, !appendText), nil); err != nil {
-		return "", err
-	}
-	if err := b.call(sid, "Input.insertText", map[string]any{"text": text}, nil); err != nil {
-		return "", err
-	}
-	if submit {
-		if err := b.pressOn(sid, "Enter"); err != nil {
+	msg += "\nDismiss it first (e.g. Accept/Reject/Close), or retry with force to click anyway."
+	return errors.New(msg)
+}
+
+// Click performs a real mouse click on a ref ("12"), CSS selector, or "text=..." target.
+// It refuses when another element (cookie banner, modal...) would receive the click,
+// unless force is set.
+func (b *Browser) Click(tab, target string, force bool) (*Feedback, error) {
+	var warn []string
+	fb, err := b.observe("click", tab, func(sid, _ string) (string, error) {
+		p, err := b.locate(sid, target)
+		if err != nil {
 			return "", err
 		}
+		if p.Disabled {
+			return "", fmt.Errorf("%s is disabled; clicking it would do nothing", p.Desc)
+		}
+		if p.Covered && !force {
+			return "", coveredErr(target, p)
+		}
+		warn = p.warnings()
+		if p.Covered {
+			warn = append(warn, "clicked although covered by "+p.CoverDesc+" (force)")
+		}
+		if p.OffScreen {
+			warn = append(warn, "element could not be scrolled into view; clicked its computed centre")
+		}
+		for _, ev := range []map[string]any{
+			{"type": "mouseMoved", "x": p.X, "y": p.Y},
+			{"type": "mousePressed", "x": p.X, "y": p.Y, "button": "left", "clickCount": 1},
+			{"type": "mouseReleased", "x": p.X, "y": p.Y, "button": "left", "clickCount": 1},
+		} {
+			if err := b.callWatch(sid, "Input.dispatchMouseEvent", ev, nil); err != nil {
+				if errors.Is(err, errDialogOpened) {
+					return "clicked " + p.Desc + " (it opened a dialog)", nil
+				}
+				return "", err
+			}
+		}
+		return "clicked " + p.Desc, nil
+	})
+	if fb != nil {
+		fb.Warnings = append(warn, fb.Warnings...)
+		if fb.NewTab == nil && !fb.Navigated && fb.Dialog == nil && len(fb.PageErrors) == 0 {
+			fb.Next = "no navigation or new tab; take a snapshot to see what changed on the page"
+		}
 	}
-	return "typed into " + p.Desc, nil
+	return fb, err
+}
+
+// Type focuses target, replaces its content (unless appendText) and types text,
+// then reads the field back so the agent can verify it.
+func (b *Browser) Type(tab, target, text string, submit, appendText bool) (*Feedback, error) {
+	var warn []string
+	var value *string
+	fb, err := b.observe("type", tab, func(sid, _ string) (string, error) {
+		p, err := b.locate(sid, target)
+		if err != nil {
+			return "", err
+		}
+		if p.Disabled {
+			return "", fmt.Errorf("%s is disabled", p.Desc)
+		}
+		if p.Covered {
+			warn = append(warn, "field is covered by "+p.CoverDesc+"; typed via focus anyway")
+		}
+		warn = append(warn, p.warnings()...)
+		t, _ := json.Marshal(target)
+		var f struct{ Focused, Editable bool }
+		if err := b.eval(sid, fmt.Sprintf("(%s)(%s, %v)", focusJS, t, !appendText), &f); err != nil {
+			return "", err
+		}
+		if !f.Editable {
+			warn = append(warn, p.Desc+" does not look like a text field")
+		}
+		if !f.Focused {
+			warn = append(warn, "could not focus "+p.Desc+"; text may have gone elsewhere")
+		}
+		if err := b.callWatch(sid, "Input.insertText", map[string]any{"text": text}, nil); err != nil {
+			if errors.Is(err, errDialogOpened) {
+				return "typing into " + p.Desc + " opened a dialog", nil
+			}
+			return "", err
+		}
+		var rv struct {
+			Found    bool
+			Value    string
+			Password bool
+		}
+		if b.eval(sid, fmt.Sprintf("(%s)(%s)", readValueJS, t), &rv) == nil && rv.Found {
+			v := rv.Value
+			if !appendText && v != text {
+				warn = append(warn, "field value differs from what was typed (the page may reformat, autocomplete or limit input)")
+			}
+			if rv.Password {
+				v = strings.Repeat("•", len([]rune(v)))
+			} else if len([]rune(v)) > 200 {
+				v = string([]rune(v)[:200]) + "…"
+			}
+			value = &v
+		}
+		if submit {
+			if err := b.pressOn(sid, "Enter"); err != nil && !errors.Is(err, errDialogOpened) {
+				return "", err
+			}
+			return "typed into " + p.Desc + " and pressed Enter", nil
+		}
+		return "typed into " + p.Desc, nil
+	})
+	if fb != nil {
+		fb.Value = value
+		fb.Warnings = append(warn, fb.Warnings...)
+	}
+	return fb, err
 }
 
 // Press sends a key or chord such as "Enter", "Escape", "Control+A".
-func (b *Browser) Press(tab, key string) error {
-	sid, _, err := b.on(tab)
-	if err != nil {
-		return err
-	}
-	return b.pressOn(sid, key)
+func (b *Browser) Press(tab, key string) (*Feedback, error) {
+	return b.observe("press", tab, func(sid, _ string) (string, error) {
+		err := b.pressOn(sid, key)
+		if errors.Is(err, errDialogOpened) {
+			return "pressed " + key + " (it opened a dialog)", nil
+		}
+		return "pressed " + key, err
+	})
 }
 
 func (b *Browser) pressOn(sid, chord string) error {
@@ -513,10 +880,10 @@ func (b *Browser) pressOn(sid, chord string) error {
 	} else {
 		down["type"] = "rawKeyDown"
 	}
-	if err := b.call(sid, "Input.dispatchKeyEvent", down, nil); err != nil {
+	if err := b.callWatch(sid, "Input.dispatchKeyEvent", down, nil); err != nil {
 		return err
 	}
-	return b.call(sid, "Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": k.key, "code": k.code, "windowsVirtualKeyCode": k.vk, "modifiers": mods}, nil)
+	return b.callWatch(sid, "Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": k.key, "code": k.code, "windowsVirtualKeyCode": k.vk, "modifiers": mods}, nil)
 }
 
 // Scroll wheels the page by dy CSS pixels (negative = up).
@@ -553,12 +920,26 @@ func (b *Browser) WaitFor(tab, target string, timeout time.Duration) error {
 }
 
 // Dialog accepts or dismisses a pending alert/confirm/prompt (they block the page).
-func (b *Browser) Dialog(tab string, accept bool, promptText string) error {
+func (b *Browser) Dialog(tab string, accept bool, promptText string) (string, error) {
 	sid, _, err := b.on(tab)
 	if err != nil {
-		return err
+		return "", err
 	}
-	return b.call(sid, "Page.handleJavaScriptDialog", map[string]any{"accept": accept, "promptText": promptText}, nil)
+	d := b.ev.dialog(sid)
+	if err := b.call(sid, "Page.handleJavaScriptDialog", map[string]any{"accept": accept, "promptText": promptText}, nil); err != nil {
+		if strings.Contains(err.Error(), "No dialog") {
+			return "", errors.New("no dialog is open in this tab")
+		}
+		return "", err
+	}
+	verb := "dismissed"
+	if accept {
+		verb = "accepted"
+	}
+	if d != nil {
+		return fmt.Sprintf("%s %s dialog: %q", verb, d.Type, d.Message), nil
+	}
+	return verb + " dialog", nil
 }
 
 // Screenshot returns PNG bytes. The tab is brought to front first (background tabs don't paint).

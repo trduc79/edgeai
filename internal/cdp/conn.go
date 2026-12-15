@@ -18,6 +18,35 @@ type Conn struct {
 	pending map[int64]chan response
 	closed  chan struct{}
 	err     error
+
+	subMu  sync.RWMutex
+	subs   map[int]func(Event)
+	nextSb int
+}
+
+// Event is a CDP event (a message without an id).
+type Event struct {
+	Method    string
+	SessionID string
+	Params    json.RawMessage
+}
+
+// Subscribe registers fn for every event; call the returned func to unsubscribe.
+// fn runs on the read goroutine, so it must not block or call Call.
+func (c *Conn) Subscribe(fn func(Event)) func() {
+	c.subMu.Lock()
+	defer c.subMu.Unlock()
+	if c.subs == nil {
+		c.subs = map[int]func(Event){}
+	}
+	c.nextSb++
+	id := c.nextSb
+	c.subs[id] = fn
+	return func() {
+		c.subMu.Lock()
+		delete(c.subs, id)
+		c.subMu.Unlock()
+	}
 }
 
 type request struct {
@@ -33,6 +62,7 @@ type response struct {
 	Error     *Error          `json:"error"`
 	Method    string          `json:"method"`
 	SessionID string          `json:"sessionId"`
+	Params    json.RawMessage `json:"params"`
 }
 
 // Error is a protocol error returned by the browser.
@@ -76,8 +106,19 @@ func (c *Conn) readLoop() {
 			return
 		}
 		var r response
-		if json.Unmarshal(data, &r) != nil || r.ID == 0 {
-			continue // events are not needed by this tool
+		if json.Unmarshal(data, &r) != nil {
+			continue
+		}
+		if r.ID == 0 {
+			if r.Method != "" {
+				ev := Event{Method: r.Method, SessionID: r.SessionID, Params: r.Params}
+				c.subMu.RLock()
+				for _, fn := range c.subs {
+					fn(ev)
+				}
+				c.subMu.RUnlock()
+			}
+			continue
 		}
 		c.mu.Lock()
 		ch := c.pending[r.ID]

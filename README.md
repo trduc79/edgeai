@@ -51,9 +51,66 @@ winget install GoLang.Go     # once, if Go is not installed
 - **VS Code (Copilot agent mode)**: copy `config\vscode-mcp.example.json` to `.vscode\mcp.json`.
 - **Clone mode**: see `config\clone-mode.example.json`.
 
-Tools: `edge_status, edge_tabs, edge_select_tab, edge_new_tab, edge_close_tab, edge_navigate, edge_back, edge_snapshot, edge_text, edge_click, edge_type, edge_press, edge_scroll, edge_wait_for, edge_dialog, edge_screenshot`. Running JavaScript (`edge_evaluate`) is **off** unless you start with `--allow-eval` or `EDGE_ALLOW_EVAL=1`.
+Tools: `edge_status, edge_tabs, edge_select_tab, edge_new_tab, edge_close_tab, edge_navigate, edge_back, edge_snapshot, edge_text, edge_query, edge_click, edge_type, edge_press, edge_scroll, edge_wait_for, edge_dialog, edge_screenshot`, plus `edge_evaluate` when enabled (see below).
 
-The agent's usual loop is: `edge_snapshot` → choose a `[ref]` → `edge_click` / `edge_type` → snapshot again.
+The agent's usual loop is: `edge_snapshot` → choose a `[ref]` → `edge_click` / `edge_type` → read the feedback → snapshot again.
+
+## Feedback after every action
+`goto`, `back`, `click`, `type` and `press` all return a report of what happened, so the agent never has to guess:
+
+```json
+{
+  "action": "click",
+  "detail": "clicked a#first \"First result\"",
+  "url": "https://www.boredpanda.com/...", "title": "...",
+  "newTab": { "id": "47423DF2", "title": "...", "url": "..." },
+  "status": 200,
+  "pageErrors": ["uncaught: TypeError: ..."],
+  "warnings": ["target matched 2 elements; used the first ..."],
+  "next": "the action opened a new tab; it is now the selected tab"
+}
+```
+
+| Situation | What you get |
+|---|---|
+| A cookie banner or modal covers the target | The click is **refused**. The error names the covering layer, shows its text, and lists its buttons as refs you can click right away. `--force` / `force:true` clicks anyway. `snapshot` also flags the pop-up at the top and marks the elements behind it `(covered)`. |
+| The click opens a new tab (`target=_blank`, `window.open`) | `newTab` is reported and **automatically selected**, so the next command acts on it. |
+| The click navigates | `navigated`, `fromUrl`, the final `url`, and the HTTP `status`. A 4xx/5xx status adds a warning. |
+| The page throws or logs errors | `pageErrors` (uncaught exceptions, `console.error`, failed resources). |
+| An alert/confirm/prompt opens | See *Dialogs* below. |
+| Typing | `value` shows what is actually in the field afterwards (passwords masked). There's a warning if the page changed or limited the input. |
+| Ambiguous or disabled targets | A warning that the target matched several elements, or an error saying the element is disabled. |
+| A tab that stopped responding | A clear error within about 3 seconds, instead of hanging. |
+| Stale `DevToolsActivePort`, declined consent | A connection error with a hint about the cause. |
+
+### Dialogs (alert / confirm / prompt)
+A dialog opened during one connection **cannot be seen by a later connection**, and the tab stays frozen until it's answered. So:
+- **CLI**: a dialog an action opens is answered within the same command. The default is **dismiss** (Cancel, the safe choice); use `--on-dialog accept` or `--on-dialog leave` to change it, or set `EDGEAI_ON_DIALOG`. The answer is reported in `dialogsAnswered`.
+- **MCP**: the connection persists, so the dialog is left open and reported in `dialog`. The agent answers it with `edge_dialog`. Set `EDGEAI_ON_DIALOG` to auto-answer instead.
+
+## Gathering information quickly
+**`query` (always on, read-only):** structured data for a CSS selector, no code needed.
+```powershell
+edgeai query "#b_results li.b_algo h2 a"            # text + href of each search result
+edgeai query "table tr" --limit 100
+edgeai query "input" aria-label name html            # extra attributes; "html" = outerHTML
+```
+
+**`eval` (run JavaScript in the page):**
+```powershell
+edgeai eval "document.title"
+edgeai eval "const rows = [...document.querySelectorAll('tr')]; console.log(rows.length); return rows.map(r => r.innerText)"
+edgeai eval "await fetch('/api/me').then(r => r.status)"
+edgeai eval --file .\scripts\collect.js --max 50000
+```
+- Pass an expression, or statements with `return`. `await` works.
+- The result is `{ok, type, value, console, error, url, navigatedTo}`:
+  - DOM elements and NodeLists are described as readable text.
+  - Circular objects are handled.
+  - `console.log` output is captured.
+  - Errors point at **your code's** line numbers.
+  - The value is capped at `--max` characters (default 20,000).
+- `eval` is always available in the CLI. For an **AI agent** over MCP it's **opt-in**: start the server with `mcp --allow-eval` (see `config\claude_desktop_config.with-eval.example.json`) or set `EDGE_ALLOW_EVAL=1`. In your real profile, page scripts can read session data, so keep it off unless you need it.
 
 ## Use from the command line
 ```powershell
@@ -65,7 +122,8 @@ edgeai snapshot
 edgeai type 1 "edge cdp" --submit
 edgeai click "text=Images"
 edgeai screenshot page.png --full
-edgeai --tab 2 text
+edgeai --tab 2 text --main          # main content only (article/main), --max N to cap
+edgeai query "#b_results li.b_algo h2 a"
 ```
 A target can be a snapshot ref (`12`), `text=Some label`, or a CSS selector (`#email`). Clicks and typing use real, trusted input events through CDP's `Input` domain.
 
@@ -79,7 +137,7 @@ A target can be a snapshot ref (`12`), `text=Some label`, or a CSS selector (`#e
 ```
 cmd/edgeai/          CLI + entry point
 internal/cdp/        WebSocket client, CDP connection, endpoint discovery
-internal/browser/    tabs, snapshot/refs, input, screenshots
+internal/browser/    tabs, snapshot/refs, input, screenshots, feedback/events, query/eval (+ tests)
 internal/mcp/        MCP JSON-RPC stdio server (+ tests)
 scripts/             Start-EdgeClone.ps1, Test-EdgeDebug.ps1
 config/              MCP client config examples
