@@ -222,12 +222,12 @@ var mainTextJS = js(`() => {
 }`)
 
 // queryJS: read-only structured extraction for a CSS selector.
-var queryJS = js(`(sel, attrs, limit) => {
+var queryJS = js(`(sel, attrs, limit, chars) => {
   let all;
   try { all = [...document.querySelectorAll(sel)]; } catch (e) { return {error: 'invalid CSS selector: ' + sel}; }
   const items = all.slice(0, limit).map((e, i) => {
     const o = {i, tag: e.tagName.toLowerCase()};
-    const t = clean(e.innerText || e.textContent); if (t) o.text = (e.innerText || e.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+    const t = clean(e.innerText || e.textContent); if (t) o.text = (e.innerText || e.textContent || '').replace(/\s+/g, ' ').trim().slice(0, chars);
     if (e.href) o.href = e.href;
     if (e.src) o.src = e.src;
     if ('value' in e && e.value !== '' && e.value !== undefined) o.value = e.type === 'password' ? '•••' : String(e.value).slice(0, 200);
@@ -251,3 +251,14 @@ func evalWrap(code string, asExpr bool) string {
 })(); return {ok: true, type: __v === null ? 'null' : Array.isArray(__v) ? 'array' : (__v instanceof NodeList || __v instanceof HTMLCollection) ? 'list' : (__v instanceof Element ? 'element' : typeof __v), value: __ser(__v), console: __logs}; } catch (e) { return {ok: false, error: String(e && e.stack || e), console: __logs}; } finally { for (const k in __orig) console[k] = __orig[k]; } })()
 //# sourceURL=edgeai-eval.js`
 }
+
+// selectorTextJS returns the innerText of every visible element matching sel.
+var selectorTextJS = js(`(sel) => {
+  let all;
+  try { all = [...document.querySelectorAll(sel)]; } catch (e) { return {Error: 'invalid CSS selector: ' + sel}; }
+  const vis = all.filter(isVisible);
+  const use = vis.length ? vis : all;
+  return {Count: all.length, Visible: vis.length,
+          Root: use.length ? descOf(use[0]) + (use.length > 1 ? ' (+' + (use.length - 1) + ' more)' : '') : '',
+          Text: use.map(e => (e.innerText || e.textContent || '').replace(/\n{3,}/g, '\n\n').trim()).join('\n\n---\n\n')};
+}`)

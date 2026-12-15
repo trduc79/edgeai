@@ -620,7 +620,7 @@ func (b *Browser) Eval(tab, code string, maxChars int) (*EvalResult, error) {
 
 // Query returns structured data for elements matching a CSS selector (read-only):
 // tag, text, href/src/value, id, plus any requested attributes ("html" = outerHTML).
-func (b *Browser) Query(tab, selector string, attrs []string, limit int) (any, error) {
+func (b *Browser) Query(tab, selector string, attrs []string, limit, chars int) (any, error) {
 	sid, _, err := b.on(tab)
 	if err != nil {
 		return nil, err
@@ -631,10 +631,13 @@ func (b *Browser) Query(tab, selector string, attrs []string, limit int) (any, e
 	if attrs == nil {
 		attrs = []string{}
 	}
+	if chars <= 0 {
+		chars = 300
+	}
 	sj, _ := json.Marshal(selector)
 	aj, _ := json.Marshal(attrs)
 	var out map[string]any
-	if err := b.eval(sid, fmt.Sprintf("(%s)(%s, %s, %d)", queryJS, sj, aj, limit), &out); err != nil {
+	if err := b.eval(sid, fmt.Sprintf("(%s)(%s, %s, %d, %d)", queryJS, sj, aj, limit, chars), &out); err != nil {
 		return nil, err
 	}
 	if e, ok := out["error"].(string); ok {
@@ -645,13 +648,29 @@ func (b *Browser) Query(tab, selector string, attrs []string, limit int) (any, e
 
 // Text returns the page's visible text (truncated). main=true keeps only the main
 // content (<article>/<main>), dropping menus, footers and ads where the page marks them.
-func (b *Browser) Text(tab string, maxChars int, main bool) (string, error) {
+// selector limits it to the elements matching a CSS selector (all visible matches,
+// separated by ---), e.g. the open email body in Gmail: "div[role=main] .a3s".
+func (b *Browser) Text(tab string, maxChars int, main bool, selector string) (string, error) {
 	sid, id, err := b.on(tab)
 	if err != nil {
 		return "", err
 	}
-	var r struct{ Root, Text string }
-	if main {
+	var r struct {
+		Root, Text, Error string
+		Count             int
+	}
+	if selector != "" {
+		sj, _ := json.Marshal(selector)
+		if err := b.eval(sid, fmt.Sprintf("(%s)(%s)", selectorTextJS, sj), &r); err != nil {
+			return "", err
+		}
+		if r.Error != "" {
+			return "", errors.New(r.Error)
+		}
+		if r.Count == 0 {
+			return "", fmt.Errorf("no element matches %q", selector)
+		}
+	} else if main {
 		err = b.eval(sid, mainTextJS+"()", &r)
 	} else {
 		r.Root = "body"
@@ -662,6 +681,9 @@ func (b *Browser) Text(tab string, maxChars int, main bool) (string, error) {
 	}
 	s := r.Text
 	total := len([]rune(s))
+	if maxChars == 0 {
+		maxChars = 20000
+	}
 	if maxChars > 0 && total > maxChars {
 		s = string([]rune(s)[:maxChars]) + fmt.Sprintf("\n…[truncated: %d of %d chars shown]", maxChars, total)
 	}

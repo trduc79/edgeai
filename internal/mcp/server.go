@@ -12,9 +12,8 @@ import (
 	"os"
 	"strings"
 	"sync"
-	"time"
 
-	"edgeai/internal/browser"
+	"edgeai/internal/cmds"
 )
 
 const protocolVersion = "2025-06-18"
@@ -52,8 +51,6 @@ func (a args) num(k string, def float64) float64 {
 	return def
 }
 
-type image struct{ png []byte }
-
 func schema(props map[string]any, required ...string) map[string]any {
 	s := map[string]any{"type": "object", "properties": props}
 	if len(required) > 0 {
@@ -65,101 +62,131 @@ func schema(props map[string]any, required ...string) map[string]any {
 var (
 	pTab    = map[string]any{"type": "string", "description": "Tab index or id from edge_tabs. Omit for the selected tab."}
 	pTarget = map[string]any{"type": "string", "description": `Element: snapshot ref number ("12"), "text=Sign in", or a CSS selector ("#email").`}
+	pStr    = map[string]any{"type": "string"}
+	pNum    = map[string]any{"type": "number"}
+	pBool   = map[string]any{"type": "boolean"}
 )
 
-func tools(b *browser.Browser, allowEval bool) []tool {
-	ts := []tool{
-		{"edge_status", "Connect to Edge and show version and endpoint.", schema(nil), func(a args) (any, error) {
-			v, err := b.Version()
-			if err != nil {
-				return nil, err
+func desc(base map[string]any, d string) map[string]any {
+	m := map[string]any{}
+	for k, v := range base {
+		m[k] = v
+	}
+	m["description"] = d
+	return m
+}
+
+func strs(a args, k string) []string {
+	var out []string
+	if l, ok := a[k].([]any); ok {
+		for _, x := range l {
+			if s, ok := x.(string); ok {
+				out = append(out, s)
 			}
-			tabs, _ := b.Tabs()
-			return map[string]any{"connected": true, "version": v, "mode": b.Mode(), "tabs": len(tabs), "endpoint": b.Endpoint, "source": b.Source}, nil
-		}},
-		{"edge_tabs", "List open tabs.", schema(nil), func(a args) (any, error) { return b.Tabs() }},
+		}
+	}
+	return out
+}
+
+func tools(run cmds.Runner, allowEval bool) []tool {
+	do := func(build func(a args) cmds.Request) func(a args) (any, error) {
+		return func(a args) (any, error) {
+			r := build(a)
+			if r.Tab == "" {
+				r.Tab = a.str("tab")
+			}
+			return run.Run(r)
+		}
+	}
+	simple := func(cmd string, argKeys ...string) func(a args) (any, error) {
+		return do(func(a args) cmds.Request {
+			r := cmds.Request{Cmd: cmd}
+			for _, k := range argKeys {
+				if v := a.str(k); v != "" {
+					r.Args = append(r.Args, v)
+				}
+			}
+			return r
+		})
+	}
+	ts := []tool{
+		{"edge_status", "Connect to Edge and show version, mode and endpoint.", schema(nil), simple("status")},
+		{"edge_tabs", "List open tabs.", schema(nil), simple("tabs")},
 		{"edge_select_tab", "Make a tab the default target and bring it to front.", schema(map[string]any{"tab": pTab}, "tab"),
-			func(a args) (any, error) { return b.Select(a.str("tab")) }},
-		{"edge_new_tab", "Open a new tab, optionally at a URL, and select it.", schema(map[string]any{"url": map[string]any{"type": "string"}}),
-			func(a args) (any, error) { return b.NewTab(a.str("url")) }},
-		{"edge_close_tab", "Close a tab.", schema(map[string]any{"tab": pTab}),
-			func(a args) (any, error) {
-				id, err := b.CloseTab(a.str("tab"))
-				return map[string]string{"closed": id}, err
-			}},
-		{"edge_navigate", "Load a URL in a tab.", schema(map[string]any{"url": map[string]any{"type": "string"}, "tab": pTab}, "url"),
-			func(a args) (any, error) { return b.Navigate(a.str("tab"), a.str("url")) }},
-		{"edge_back", "Go back in history.", schema(map[string]any{"tab": pTab}),
-			func(a args) (any, error) { return b.Back(a.str("tab")) }},
-		{"edge_snapshot", "List headings and interactive elements with [ref] numbers. Call before click/type; refs reset when the page changes.",
-			schema(map[string]any{"tab": pTab, "limit": map[string]any{"type": "number", "description": "Max elements (default 400)"}}),
-			func(a args) (any, error) { return b.Snapshot(a.str("tab"), int(a.num("limit", 400))) }},
-		{"edge_text", "Visible text of the page. main=true keeps only the main content (article/main), dropping menus, footers and ads.",
-			schema(map[string]any{"tab": pTab, "maxChars": map[string]any{"type": "number", "description": "Default 20000"}, "main": map[string]any{"type": "boolean"}}),
-			func(a args) (any, error) {
-				return b.Text(a.str("tab"), int(a.num("maxChars", 20000)), a.boolean("main"))
-			}},
-		{"edge_click", "Real mouse click. Refuses (and lists the blocker's buttons as refs) if a pop-up covers the target, unless force=true. " +
-			"Reports navigation, HTTP status, new tab (auto-selected), dialogs and page errors.",
-			schema(map[string]any{"target": pTarget, "force": map[string]any{"type": "boolean", "description": "Click even if covered"}, "tab": pTab}, "target"),
-			func(a args) (any, error) { return b.Click(a.str("tab"), a.str("target"), a.boolean("force")) }},
-		{"edge_type", "Type into an input (replaces content unless append=true). Reports the field's resulting value (passwords masked).",
-			schema(map[string]any{"target": pTarget, "text": map[string]any{"type": "string"},
-				"submit": map[string]any{"type": "boolean", "description": "Press Enter afterwards"},
-				"append": map[string]any{"type": "boolean"}, "tab": pTab}, "target", "text"),
-			func(a args) (any, error) {
-				return b.Type(a.str("tab"), a.str("target"), a.str("text"), a.boolean("submit"), a.boolean("append"))
-			}},
-		{"edge_press", `Press a key or chord, e.g. "Enter", "Escape", "Control+A".`, schema(map[string]any{"key": map[string]any{"type": "string"}, "tab": pTab}, "key"),
-			func(a args) (any, error) { return b.Press(a.str("tab"), a.str("key")) }},
-		{"edge_scroll", "Scroll by dy pixels (negative = up).", schema(map[string]any{"dy": map[string]any{"type": "number"}, "tab": pTab}),
-			func(a args) (any, error) { return "ok", b.Scroll(a.str("tab"), a.num("dy", 600)) }},
-		{"edge_wait_for", "Wait until an element exists.", schema(map[string]any{"target": pTarget, "timeoutMs": map[string]any{"type": "number"}, "tab": pTab}, "target"),
-			func(a args) (any, error) {
-				return "found", b.WaitFor(a.str("tab"), a.str("target"), time.Duration(a.num("timeoutMs", 15000))*time.Millisecond)
-			}},
-		{"edge_dialog", "Accept or dismiss a blocking alert/confirm/prompt.", schema(map[string]any{"accept": map[string]any{"type": "boolean"}, "promptText": map[string]any{"type": "string"}, "tab": pTab}, "accept"),
-			func(a args) (any, error) {
-				return b.Dialog(a.str("tab"), a.boolean("accept"), a.str("promptText"))
-			}},
+			do(func(a args) cmds.Request { return cmds.Request{Cmd: "select", Args: []string{a.str("tab")}} })},
+		{"edge_new_tab", "Open a new tab, optionally at a URL, and select it.", schema(map[string]any{"url": pStr}), simple("open", "url")},
+		{"edge_close_tab", "Close a tab.", schema(map[string]any{"tab": pTab}), simple("close")},
+		{"edge_navigate", "Load a URL in a tab.", schema(map[string]any{"url": pStr, "tab": pTab}, "url"), simple("goto", "url")},
+		{"edge_back", "Go back in history.", schema(map[string]any{"tab": pTab}), simple("back")},
+		{"edge_snapshot", "List headings and interactive elements with [ref] numbers; flags pop-ups and covered elements. Call before click/type; refs reset when the page changes.",
+			schema(map[string]any{"tab": pTab, "limit": desc(pNum, "Max elements (default 400)")}),
+			do(func(a args) cmds.Request { return cmds.Request{Cmd: "snapshot", Limit: int(a.num("limit", 400))} })},
+		{"edge_text", "Visible text of the page. selector = only those elements (e.g. an open email body); main=true keeps only the main content (article/main).",
+			schema(map[string]any{"tab": pTab, "selector": desc(pStr, `CSS selector, e.g. "div[role=main] .a3s" for an open Gmail message`),
+				"main": pBool, "maxChars": desc(pNum, "Default 20000; -1 = everything")}),
+			do(func(a args) cmds.Request {
+				return cmds.Request{Cmd: "text", Selector: a.str("selector"), Main: a.boolean("main"), Max: int(a.num("maxChars", 20000))}
+			})},
 		{"edge_query", "Read-only data extraction: elements matching a CSS selector with tag, text, href/src/value, id and any extra attributes. " +
 			"Fast way to gather lists (search results, table rows, links) without running code.",
-			schema(map[string]any{"selector": map[string]any{"type": "string", "description": `CSS selector, e.g. "#b_results li.b_algo h2 a", "table tr", "a[href*=invoice]"`},
-				"attrs": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": `Extra attributes to return, e.g. ["aria-label","data-id"]; "html" = outerHTML`},
-				"limit": map[string]any{"type": "number", "description": "Max elements (default 50)"}, "tab": pTab}, "selector"),
-			func(a args) (any, error) {
-				var attrs []string
-				if l, ok := a["attrs"].([]any); ok {
-					for _, x := range l {
-						if s, ok := x.(string); ok {
-							attrs = append(attrs, s)
-						}
-					}
+			schema(map[string]any{"selector": desc(pStr, `CSS selector, e.g. "#b_results li.b_algo h2 a", "table tr"`),
+				"attrs": map[string]any{"type": "array", "items": pStr, "description": `Extra attributes, e.g. ["aria-label"]; "html" = outerHTML`},
+				"limit": desc(pNum, "Max elements (default 50)"), "chars": desc(pNum, "Max text chars per element (default 300)"), "tab": pTab}, "selector"),
+			do(func(a args) cmds.Request {
+				return cmds.Request{Cmd: "query", Args: append([]string{a.str("selector")}, strs(a, "attrs")...),
+					Limit: int(a.num("limit", 50)), Chars: int(a.num("chars", 300))}
+			})},
+		{"edge_click", "Real mouse click. Refuses (and lists the blocker's buttons as refs) if a pop-up covers the target, unless force=true. " +
+			"Reports navigation, HTTP status, new tab (auto-selected), dialogs and page errors.",
+			schema(map[string]any{"target": pTarget, "force": desc(pBool, "Click even if covered"), "tab": pTab}, "target"),
+			do(func(a args) cmds.Request {
+				return cmds.Request{Cmd: "click", Args: []string{a.str("target")}, Force: a.boolean("force")}
+			})},
+		{"edge_type", "Type into an input (replaces content unless append=true). Reports the field's resulting value (passwords masked).",
+			schema(map[string]any{"target": pTarget, "text": pStr, "submit": desc(pBool, "Press Enter afterwards"), "append": pBool, "tab": pTab}, "target", "text"),
+			do(func(a args) cmds.Request {
+				return cmds.Request{Cmd: "type", Args: []string{a.str("target"), a.str("text")}, Submit: a.boolean("submit"), Append: a.boolean("append")}
+			})},
+		{"edge_press", `Press a key or chord, e.g. "Enter", "Escape", "Control+A".`, schema(map[string]any{"key": pStr, "tab": pTab}, "key"), simple("press", "key")},
+		{"edge_scroll", "Scroll by dy pixels (negative = up).", schema(map[string]any{"dy": pNum, "tab": pTab}),
+			do(func(a args) cmds.Request {
+				return cmds.Request{Cmd: "scroll", Args: []string{fmt.Sprint(a.num("dy", 600))}}
+			})},
+		{"edge_wait_for", "Wait until an element exists.", schema(map[string]any{"target": pTarget, "timeoutMs": pNum, "tab": pTab}, "target"),
+			do(func(a args) cmds.Request {
+				return cmds.Request{Cmd: "wait", Args: []string{a.str("target"), fmt.Sprint(int(a.num("timeoutMs", 15000)))}}
+			})},
+		{"edge_dialog", "Accept or dismiss a blocking alert/confirm/prompt.", schema(map[string]any{"accept": pBool, "promptText": pStr, "tab": pTab}, "accept"),
+			do(func(a args) cmds.Request {
+				v := "dismiss"
+				if a.boolean("accept") {
+					v = "accept"
 				}
-				return b.Query(a.str("tab"), a.str("selector"), attrs, int(a.num("limit", 50)))
-			}},
-		{"edge_screenshot", "PNG screenshot of a tab (brings it to front).", schema(map[string]any{"tab": pTab, "fullPage": map[string]any{"type": "boolean"}}),
-			func(a args) (any, error) {
-				p, err := b.Screenshot(a.str("tab"), a.boolean("fullPage"))
-				return image{p}, err
-			}},
+				r := cmds.Request{Cmd: "dialog", Args: []string{v}}
+				if p := a.str("promptText"); p != "" {
+					r.Args = append(r.Args, p)
+				}
+				return r
+			})},
+		{"edge_screenshot", "PNG screenshot of a tab (brings it to front).", schema(map[string]any{"tab": pTab, "fullPage": pBool}),
+			do(func(a args) cmds.Request { return cmds.Request{Cmd: "screenshot", Full: a.boolean("fullPage")} })},
 	}
 	if allowEval {
 		ts = append(ts, tool{"edge_evaluate", "Run JavaScript in the page to gather information quickly. Accepts an expression " +
 			"(document.title) or statements with return; await works. Returns {ok, type, value, console, error}. " +
 			"DOM elements are described, console.log output is captured, errors give your code's line numbers. " +
 			"Prefer read-only code; do not change page state or read credentials/cookies unless the user asked.",
-			schema(map[string]any{"expression": map[string]any{"type": "string"}, "maxChars": map[string]any{"type": "number", "description": "Max JSON chars of value (default 20000)"}, "tab": pTab}, "expression"),
-			func(a args) (any, error) {
-				return b.Eval(a.str("tab"), a.str("expression"), int(a.num("maxChars", 20000)))
-			}})
+			schema(map[string]any{"expression": pStr, "maxChars": desc(pNum, "Max JSON chars of value (default 20000)"), "tab": pTab}, "expression"),
+			do(func(a args) cmds.Request {
+				return cmds.Request{Cmd: "eval", Args: []string{a.str("expression")}, Max: int(a.num("maxChars", 20000))}
+			})})
 	}
 	return ts
 }
 
 // Serve runs the MCP server until stdin closes.
-func Serve(b *browser.Browser, in io.Reader, out io.Writer, allowEval bool) error {
-	ts := tools(b, allowEval)
+func Serve(run cmds.Runner, in io.Reader, out io.Writer, allowEval bool) error {
+	ts := tools(run, allowEval)
 	byName := map[string]tool{}
 	for _, t := range ts {
 		byName[t.Name] = t
@@ -245,8 +272,8 @@ func toResult(res any, err error) map[string]any {
 		return map[string]any{"isError": true, "content": []any{map[string]any{"type": "text", "text": err.Error()}}}
 	}
 	switch v := res.(type) {
-	case image:
-		return map[string]any{"content": []any{map[string]any{"type": "image", "mimeType": "image/png", "data": base64.StdEncoding.EncodeToString(v.png)}}}
+	case cmds.Image:
+		return map[string]any{"content": []any{map[string]any{"type": "image", "mimeType": "image/png", "data": base64.StdEncoding.EncodeToString(v.PNG)}}}
 	case string:
 		return map[string]any{"content": []any{map[string]any{"type": "text", "text": v}}}
 	default:

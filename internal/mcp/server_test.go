@@ -10,6 +10,7 @@ import (
 
 	"edgeai/internal/browser"
 	"edgeai/internal/cdp"
+	"edgeai/internal/cmds"
 )
 
 // Protocol-level test: no browser needed.
@@ -28,7 +29,7 @@ func TestProtocol(t *testing.T) {
 		`{"jsonrpc":"2.0","id":4,"method":"nope"}`,
 	}, "\n") + "\n"
 	var out bytes.Buffer
-	if err := Serve(b, strings.NewReader(in), &out, false); err != nil {
+	if err := Serve(&cmds.Local{B: b, DefaultOnDialog: "leave"}, strings.NewReader(in), &out, false); err != nil {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")

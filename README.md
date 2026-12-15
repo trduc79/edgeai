@@ -40,6 +40,30 @@ bin\edgeai.exe status
 
 Diagnostics: `.\scripts\Test-EdgeDebug.ps1` checks the policy, the Edge version and both modes.
 
+## One "Allow" per session: `edgeai serve`
+In ATTACH mode Edge asks you to **Allow** every new debugging connection, and each CLI command is a new connection. A session keeps **one** connection open and runs every later command through it:
+
+```powershell
+edgeai serve                 # connects once (click Allow if Edge asks), then runs in the background
+edgeai tabs                  # these all go through the session: no further prompts
+edgeai goto https://example.com
+edgeai session               # is it running? how many requests? idle for how long?
+edgeai stop                  # end it (Edge and your tabs stay open)
+```
+
+- **Applies everywhere:** every command, including `edgeai mcp`, uses a running session automatically. `--no-session` bypasses it.
+- **Stops by itself** after 30 minutes without commands (`serve --idle 2h`, or `--idle 0` for never). `edgeai serve --foreground` runs it in the console instead.
+- **Separate sessions** for your real profile, a clone folder and an explicit endpoint, so they can run side by side.
+- **Dialogs survive between commands:** an alert opened by `click` stays open, and a later `edgeai dialog accept` answers it. Without a session, the CLI has to dismiss dialogs within the same command.
+- **Measured:** without a session, 3 commands made 3 browser connections. With a session, `serve` made 1, and 12 more commands plus an MCP session made 0 more.
+
+**Security:**
+- The session listens on **127.0.0.1 only**, on a random port.
+- Every request needs a random 256-bit token, stored in `%LOCALAPPDATA%\edgeai\session-*.json` in your own profile.
+- Requests from web pages are refused: an `Origin` header or a foreign `Host` header gets a 403, which blocks CSRF and DNS rebinding.
+- Like the debug port itself, it gives control of Edge to programs **running as you**. Stop it when you're done, and untick remote debugging in `edge://inspect`.
+- Logs are in `%LOCALAPPDATA%\edgeai\session-*.log`.
+
 ## Build
 ```powershell
 .\build.ps1                  # -> bin\edgeai.exe (~6 MB, static)
@@ -93,7 +117,8 @@ The agent's usual loop is: `edge_snapshot` → choose a `[ref]` → `edge_click`
 
 ### Dialogs (alert / confirm / prompt)
 A dialog opened during one connection **cannot be seen by a later connection**, and the tab stays frozen until it's answered. So:
-- **CLI**: a dialog an action opens is answered within the same command. The default is **dismiss** (Cancel, the safe choice); use `--on-dialog accept` or `--on-dialog leave` to change it, or set `EDGEAI_ON_DIALOG`. The answer is reported in `dialogsAnswered`.
+- **CLI with a session running** (`edgeai serve`): the dialog is left open and reported. Answer it with a later `edgeai dialog accept|dismiss`.
+- **CLI without a session**: a dialog an action opens is answered within the same command. The default is **dismiss** (Cancel, the safe choice); use `--on-dialog accept` or `--on-dialog leave` to change it, or set `EDGEAI_ON_DIALOG`. The answer is reported in `dialogsAnswered`.
 - **MCP**: the connection persists, so the dialog is left open and reported in `dialog`. The agent answers it with `edge_dialog`. Set `EDGEAI_ON_DIALOG` to auto-answer instead.
 
 ## Gathering information quickly
@@ -102,6 +127,7 @@ A dialog opened during one connection **cannot be seen by a later connection**, 
 edgeai query "#b_results li.b_algo h2 a"            # text + href of each search result
 edgeai query "table tr" --limit 100
 edgeai query "input" aria-label name html            # extra attributes; "html" = outerHTML
+edgeai query "div[role=main] .a3s" --chars 5000      # longer text per element (default 300)
 ```
 
 **`eval` (run JavaScript in the page):**
@@ -131,6 +157,7 @@ edgeai type 1 "edge cdp" --submit
 edgeai click "text=Images"
 edgeai screenshot page.png --full
 edgeai --tab 2 text --main          # main content only (article/main), --max N to cap
+edgeai text --selector "div[role=main] .a3s"   # just these elements, e.g. the open Gmail message
 edgeai query "#b_results li.b_algo h2 a"
 ```
 A target can be a snapshot ref (`12`), `text=Some label`, or a CSS selector (`#email`). Clicks and typing use real, trusted input events through CDP's `Input` domain.
@@ -146,6 +173,8 @@ A target can be a snapshot ref (`12`), `text=Some label`, or a CSS selector (`#e
 cmd/edgeai/          CLI + entry point
 internal/cdp/        WebSocket client, CDP connection, endpoint discovery
 internal/browser/    tabs, snapshot/refs, input, screenshots, feedback/events, query/eval (+ tests)
+internal/cmds/       command layer shared by CLI, MCP and the session
+internal/daemon/     edgeai serve: local session server, client, background start (+ tests)
 internal/mcp/        MCP JSON-RPC stdio server (+ tests)
 scripts/             Start-EdgeClone.ps1, Test-EdgeDebug.ps1
 config/              MCP client config examples
