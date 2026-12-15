@@ -84,7 +84,9 @@ While it runs, any program running as you can drive the attached Edge at any tim
 
 An extension **can't call the session's HTTP API directly** — the guard refuses any request with an `Origin`/`Sec-Fetch-Site` header (403) and needs the on-disk bearer token. So it uses **native messaging**: the extension launches `edgeai.exe` as a host, and edgeai (running as you) reads the token and calls the session over loopback. The host is **read/navigate only** — it refuses `eval` and `screenshot`.
 
-Setup (in the clone profile):
+**With the Clone keepalive, setup is automatic.** `Start-EdgeAISession.ps1 -Mode Clone` loads `extension\` *and* registers the native-messaging host for you on first run — it computes the extension's stable ID from its folder path (Chromium's own `SHA-256(UTF-16LE path)` scheme) and writes the manifest + `HKCU` key if missing (idempotent). So you just run the keepalive and open the popup.
+
+Manual setup (if you aren't using the keepalive):
 
 1. `edge://extensions` → turn on **Developer mode** → **Load unpacked** → pick the repo's `extension\` folder. Copy the **ID** shown on its card.
 2. Register the host with that ID:
@@ -93,7 +95,17 @@ Setup (in the clone profile):
    ```
 3. Make sure a session is running (`edgeai serve`, or the Clone keepalive), then open the extension popup. The dot turns **green** when connected.
 
-Remove it with `.\scripts\Install-EdgeAIExtensionHost.ps1 -Unregister`.
+Unregister either way with `.\scripts\Install-EdgeAIExtensionHost.ps1 -Unregister`.
+
+**The Clone keepalive loads this extension by default** — `Start-EdgeAISession.ps1 -Mode Clone` loads the repo's `extension\` on every (re)launch, so you don't re-do step 1 after a restart. Opt out with `-LoadExtension @()`, or point it elsewhere. For a one-off clone, pass it explicitly:
+
+```powershell
+.\scripts\Start-EdgeClone.ps1 -LoadExtension .\extension
+.\scripts\Start-EdgeAISession.ps1 -Mode Clone                   # loads extension\ by default
+.\scripts\Start-EdgeAISession.ps1 -Mode Clone -LoadExtension @() # load none
+```
+
+An unpacked extension keeps a **stable ID** as long as its folder path doesn't move, so you register the host (step 2) once. `-LoadExtension` adds `--disable-features=DisableLoadExtensionCommandLineSwitch`, which relaxes Edge's anti-sideloading guard — use it only on the dedicated clone profile.
 
 ## Build
 ```powershell

@@ -23,6 +23,10 @@ param(
   [string]$CloneDir = (Join-Path $env:LOCALAPPDATA 'EdgeAIControl\User Data'),
   [int]$Port = 9333,
   [switch]$Refresh,
+  # Unpacked dev extension folder(s) to load on launch (each must hold a
+  # manifest.json). Adds the flag that re-enables --load-extension on recent
+  # Edge; see the security note below.
+  [string[]]$LoadExtension = @(),
   [string[]]$ExtraArgs = @()
 )
 $ErrorActionPreference = 'Stop'
@@ -78,6 +82,20 @@ $edgeArgs = @(
   '--remote-allow-origins=*',
   '--no-first-run', '--no-default-browser-check'
 ) + $ExtraArgs
+
+if ($LoadExtension.Count) {
+  # Resolve to absolute paths (Edge needs them) and verify each is an unpacked
+  # extension. --load-extension is ignored on recent Edge unless the feature
+  # switch below is disabled -- that weakens an anti-sideloading protection, so
+  # only do it on a dedicated clone, never a profile you sign in to for real.
+  $extPaths = $LoadExtension | ForEach-Object {
+    $p = (Resolve-Path $_ -ErrorAction Stop).Path
+    if (-not (Test-Path (Join-Path $p 'manifest.json'))) { throw "No manifest.json in extension folder: $p" }
+    $p
+  }
+  $edgeArgs += "--load-extension=$($extPaths -join ',')"
+  $edgeArgs += '--disable-features=DisableLoadExtensionCommandLineSwitch'
+}
 
 Write-Host "Launching: $edge $($edgeArgs -join ' ')" -ForegroundColor Cyan
 Start-Process -FilePath $edge -ArgumentList $edgeArgs | Out-Null

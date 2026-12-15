@@ -32,6 +32,10 @@ param(
   [string]$CloneDir = (Join-Path $env:LOCALAPPDATA 'EdgeAIControl\User Data'),
   [string]$ProfileName = 'Default',
   [int]$Port = 9333,
+  # Clone mode: unpacked dev extension folder(s) to load on every (re)launch.
+  # Defaults to the repo's extension\ monitor; pass -LoadExtension @() to load
+  # none. Weakens anti-sideload hardening -- use only on the dedicated clone.
+  [string[]]$LoadExtension = @((Join-Path (Split-Path $PSScriptRoot -Parent) 'extension')),
   # How often to check the session.
   [int]$CheckSeconds = 60,
   # Attach mode only: pop-up behaviour.
@@ -126,7 +130,13 @@ function Test-SessionHealthy {
 function Reconnect-Clone {
   if (-not (Test-DebugPort)) {
     Write-Log 'launching dedicated-profile Edge with debug port'
-    try { & $cloneScript -Channel $Channel -ProfileName $ProfileName -CloneDir $CloneDir -Port $Port | Out-Null }
+    # Keep only extension folders that actually exist, so a moved/missing folder
+    # never aborts the launch.
+    $exts = @($LoadExtension | Where-Object { $_ -and (Test-Path (Join-Path $_ 'manifest.json')) })
+    foreach ($missing in ($LoadExtension | Where-Object { $_ -and -not (Test-Path (Join-Path $_ 'manifest.json')) })) {
+      Write-Log "skipping extension (no manifest.json): $missing"
+    }
+    try { & $cloneScript -Channel $Channel -ProfileName $ProfileName -CloneDir $CloneDir -Port $Port -LoadExtension $exts | Out-Null }
     catch { Write-Log "clone launch failed: $($_.Exception.Message)"; return }
     for ($i = 0; $i -lt 30 -and -not (Test-DebugPort); $i++) { Start-Sleep -Seconds 1 }
     if (-not (Test-DebugPort)) { Write-Log 'debug port not up yet; will retry'; return }
@@ -161,11 +171,57 @@ function Reconnect-Attach {
   else { Write-Log "serve failed: $($r.Output)"; Start-Sleep -Seconds 5 }
 }
 
+# ---- native-messaging host auto-registration (Clone mode) ------------------
+
+# Chromium derives an unpacked extension's ID from the UTF-16LE bytes of its
+# absolute folder path: SHA-256, first 16 bytes, each hex digit mapped 0-f->a-p.
+function Get-UnpackedExtensionId([string]$path) {
+  $abs = (Resolve-Path $path -ErrorAction Stop).Path
+  $sha = [Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::Unicode.GetBytes($abs))
+  $hex = -join ($sha | ForEach-Object { $_.ToString('x2') })
+  -join ($hex.Substring(0, 32).ToCharArray() | ForEach-Object { [char](97 + [Convert]::ToInt32($_.ToString(), 16)) })
+}
+
+# Register the native-messaging host for the given extension folders, so the
+# monitor extension reaches edgeai without running Install-EdgeAIExtensionHost.ps1.
+# Idempotent: rewrites only when the manifest or the HKCU pointer is missing/stale.
+function Register-EdgeAIHost([string[]]$extPaths) {
+  $exts = @($extPaths | Where-Object { $_ -and (Test-Path (Join-Path $_ 'manifest.json')) })
+  if (-not $exts.Count) { return }
+  $ids = $exts | ForEach-Object { Get-UnpackedExtensionId $_ }
+  $exe = (Resolve-Path $EdgeAI).Path
+  $escPath = $exe -replace '\\', '\\'
+  $origins = ($ids | ForEach-Object { "`"chrome-extension://$_/`"" }) -join ', '
+  $json = @"
+{
+  "name": "com.edgeai.host",
+  "description": "edgeai native messaging host",
+  "path": "$escPath",
+  "type": "stdio",
+  "allowed_origins": [ $origins ]
+}
+"@
+  $manifest = Join-Path $logDir 'com.edgeai.host.json'
+  $regKey   = 'HKCU:\Software\Microsoft\Edge\NativeMessagingHosts\com.edgeai.host'
+  $current  = if (Test-Path $manifest) { Get-Content $manifest -Raw } else { '' }
+  $regVal   = if (Test-Path $regKey) { (Get-Item $regKey).GetValue('') } else { $null }
+  if (($current -replace "`r`n", "`n").Trim() -eq ($json -replace "`r`n", "`n").Trim() -and $regVal -eq $manifest) {
+    return   # already current
+  }
+  Set-Content -Path $manifest -Value $json -Encoding utf8
+  New-Item -Path $regKey -Force | Out-Null
+  Set-ItemProperty -Path $regKey -Name '(Default)' -Value $manifest
+  Write-Log "native-messaging host registered for extension id(s): $($ids -join ', ')"
+}
+
 # ---- main loop -------------------------------------------------------------
 
 Write-Log "keepalive started (pid $PID, channel $Channel, check every ${CheckSeconds}s)"
 if ($Mode -eq 'Clone') {
   Write-Log "clone dir: $CloneDir  (sign in to each target site once inside this profile)"
+  if ($LoadExtension.Count) {
+    try { Register-EdgeAIHost $LoadExtension } catch { Write-Log "host auto-register failed: $($_.Exception.Message)" }
+  }
 }
 while ($true) {
   if (Test-SessionHealthy) { Start-Sleep -Seconds $CheckSeconds; continue }
