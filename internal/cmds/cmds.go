@@ -38,6 +38,10 @@ type Request struct {
 	Chats   int    `json:"chats,omitempty"`   // find: recent chats to scan
 	JSON    bool   `json:"json,omitempty"`    // structured output instead of a transcript
 	Thread  string `json:"thread,omitempty"`  // read: a channel post id, to read its whole thread
+
+	// bookmarks
+	Profile string `json:"profile,omitempty"` // profile folder, e.g. Default, "Profile 1"
+	NewTab  bool   `json:"newTab,omitempty"`  // bookmarks open: in a new tab
 }
 
 // Image is a binary (PNG) result.
@@ -183,6 +187,11 @@ func Run(b *browser.Browser, r Request) (any, error) {
 		return b.Eval(r.Tab, code, r.Max)
 	case "teams":
 		return runTeams(b, r)
+	case "bookmarks":
+		if arg(r, 0) == "open" {
+			return b.BookmarkOpen(r.Profile, strings.Join(r.Args[1:], " "), r.Tab, r.NewTab)
+		}
+		return b.Bookmarks(r.Profile, strings.Join(r.Args, " "), r.Limit)
 	}
 	return nil, fmt.Errorf("unknown command %q", r.Cmd)
 }

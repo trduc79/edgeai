@@ -19,7 +19,7 @@ import (
 	"edgeai/internal/nativemsg"
 )
 
-var version = "0.4.0"
+var version = "0.4.1"
 
 const usage = `edgeai %s - drive your existing Edge (real profile) over CDP, no extension.
 
@@ -71,6 +71,13 @@ Microsoft Teams (personal teams.live.com/v2, work teams.cloud.microsoft), read-o
   teams find <text>           scan the recent chats' history in the page, case/accent-insensitive
                               (--chats N recent chats, default 10; --since; --limit N per chat)
   --account personal|work picks the Teams tab when both are open.
+
+Bookmarks (Edge favorites, read from the profile's Bookmarks file; Edge need not run to list):
+  bookmarks [query]           list bookmarks: index, title, url, folder, added; query = words
+                              that must all appear in title/url/folder (--limit N, default 50)
+  bookmarks open <index|text> open one in the target tab (--new-tab for a new tab); text must
+                              match one bookmark, else the matches are listed with their index
+  --profile <folder>          EDGE_PROFILE: profile folder (Default, "Profile 1"); default = last used
 
 Every action (goto, back, click, type, press) prints feedback: url, title, navigated,
 HTTP status, newTab (auto-selected), dialog, pageErrors, warnings and a "next" hint.
@@ -130,11 +137,13 @@ func main() {
 	nChats := fs.Int("chats", 0, "")
 	asJSON := fs.Bool("json", false, "")
 	thread := fs.String("thread", "", "")
+	profile := fs.String("profile", os.Getenv("EDGE_PROFILE"), "")
+	newTab := fs.Bool("new-tab", false, "")
 
 	// Allow flags anywhere: split argv into flags and positionals.
 	var flagArgs, pos []string
 	boolFlags := map[string]bool{"allow-eval": true, "submit": true, "append": true, "full": true, "force": true,
-		"main": true, "no-session": true, "foreground": true, "version": true, "help": true, "h": true, "json": true}
+		"main": true, "no-session": true, "foreground": true, "version": true, "help": true, "h": true, "json": true, "new-tab": true}
 	argv := os.Args[1:]
 	for i := 0; i < len(argv); i++ {
 		a := argv[i]
@@ -259,7 +268,8 @@ func main() {
 
 	req := cmds.Request{Cmd: cmd, Args: rest, Tab: *tab, Force: *force, Submit: *submit, Append: *appendText,
 		Full: *full, Main: *mainOnly, Selector: *selector, Max: *maxChars, Limit: *limit, Chars: *chars, OnDialog: *onDialog,
-		Account: *account, Since: *since, Pages: *pages, Kind: *kind, Chats: *nChats, JSON: *asJSON, Thread: *thread}
+		Account: *account, Since: *since, Pages: *pages, Kind: *kind, Chats: *nChats, JSON: *asJSON, Thread: *thread,
+		Profile: *profile, NewTab: *newTab}
 	switch cmd {
 	case "eval":
 		if *file != "" {

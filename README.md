@@ -236,6 +236,19 @@ edgeai --endpoint http://127.0.0.1:9334 teams chats
 
 Work chats can hold confidential company and customer data. Point this only at accounts and conversations you are allowed to process this way; see *Security and compliance*.
 
+## Bookmarks (favorites)
+
+Bookmarks are read straight from the profile's `Bookmarks` file, so listing them needs no page and works even when Edge is closed. Only opening one goes through the browser.
+
+```powershell
+edgeai bookmarks                      # all (first 50): index, title, url, folder, added
+edgeai bookmarks grafana ops          # every word must appear in title, url or folder
+edgeai bookmarks open 12              # open by index in the selected tab
+edgeai bookmarks open "Jira board" --new-tab   # by text that matches one bookmark
+```
+
+The profile is the one Edge used last (from `Local State`), or `--profile "Profile 1"` / `EDGE_PROFILE`. With `--user-data-dir` (clone mode) the clone's copy is read, which is only as recent as its last `-Refresh`. MCP tools: `edge_bookmarks` and `edge_open_bookmark`. The Edge monitor extension cannot run these commands.
+
 ## Use from the command line
 ```powershell
 edgeai tabs

@@ -219,6 +219,27 @@ func tools(run cmds.Runner, allowEval bool) []tool {
 				"account": pAccount, "tab": pTab}, "text"),
 			teams("find", func(a args, r *cmds.Request) { withArg("text")(a, r); r.Chats = int(a.num("chats", 0)) })},
 	)
+	pProfile := desc(pStr, `Edge profile folder, e.g. "Default" or "Profile 1". Omit for the last-used profile (or EDGE_PROFILE).`)
+	ts = append(ts,
+		tool{"edge_bookmarks", "List or search the user's Edge bookmarks (favorites): index, title, url, folder path, date added. " +
+			"Read from the profile's Bookmarks file, so it works without a page. Use the index with edge_open_bookmark.",
+			schema(map[string]any{"query": desc(pStr, "Words that must all appear in title, URL or folder (case/accent-insensitive). Omit to list all."),
+				"limit": desc(pNum, "Max bookmarks returned (default 50)"), "profile": pProfile}),
+			func(a args) (any, error) {
+				r := cmds.Request{Cmd: "bookmarks", Limit: int(a.num("limit", 0)), Profile: a.str("profile")}
+				if q := a.str("query"); q != "" {
+					r.Args = []string{q}
+				}
+				return run.Run(r)
+			}},
+		tool{"edge_open_bookmark", "Open one of the user's Edge bookmarks: by index from edge_bookmarks, or by text that matches exactly one bookmark " +
+			"(if several match, the error lists them with their index). Returns the bookmark and the navigation feedback.",
+			schema(map[string]any{"bookmark": desc(pStr, "Index from edge_bookmarks, or search text"),
+				"newTab": desc(pBool, "Open in a new tab instead of the target tab"), "profile": pProfile, "tab": pTab}, "bookmark"),
+			do(func(a args) cmds.Request {
+				return cmds.Request{Cmd: "bookmarks", Args: []string{"open", a.str("bookmark")}, NewTab: a.boolean("newTab"), Profile: a.str("profile")}
+			})},
+	)
 	if allowEval {
 		ts = append(ts, tool{"edge_evaluate", "Run JavaScript in the page to gather information quickly. Accepts an expression " +
 			"(document.title) or statements with return; await works. Returns {ok, type, value, console, error}. " +
@@ -287,6 +308,7 @@ func Serve(run cmds.Runner, in io.Reader, out io.Writer, allowEval bool) error {
 					"Every action returns feedback: url/title, navigated, HTTP status, newTab (auto-selected), dialog, pageErrors, warnings, next. " +
 					"If a click is blocked by a pop-up, the error lists the pop-up's buttons as refs: dismiss it, then retry. " +
 					"Ask the user before submitting forms, purchases, messages or anything irreversible. " +
+					"To find or open a saved site use edge_bookmarks / edge_open_bookmark. " +
 					"For Microsoft Teams use the teams_* tools (chats, read, search, find): they parse chats and messages directly.",
 			}, nil)
 		case "ping":
