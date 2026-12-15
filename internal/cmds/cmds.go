@@ -46,6 +46,10 @@ type Request struct {
 	// mail
 	Folder string `json:"folder,omitempty"` // mail: folder to open first (index, id, name, Parent/Child)
 	Unread bool   `json:"unread,omitempty"` // mail list/search: only unread messages
+
+	// powerbi
+	Report string `json:"report,omitempty"` // powerbi read: open this report of the app first (index or name)
+	Email  string `json:"loginEmail,omitempty"` // powerbi: account to pick on the Microsoft account picker
 }
 
 // Image is a binary (PNG) result.
@@ -193,6 +197,8 @@ func Run(b *browser.Browser, r Request) (any, error) {
 		return runTeams(b, r)
 	case "mail":
 		return runMail(b, r)
+	case "powerbi":
+		return runPowerBI(b, r)
 	case "bookmarks":
 		if arg(r, 0) == "open" {
 			return b.BookmarkOpen(r.Profile, strings.Join(r.Args[1:], " "), r.Tab, r.NewTab)
@@ -213,7 +219,7 @@ func runTeams(b *browser.Browser, r Request) (any, error) {
 	default:
 		return nil, errors.New("--account must be personal or work")
 	}
-	o := browser.TeamsOpts{Tab: r.Tab, Account: r.Account, Limit: r.Limit, Since: since, Pages: r.Pages, Kind: r.Kind, Chats: r.Chats, Thread: r.Thread}
+	o := browser.TeamsOpts{Tab: r.Tab, Account: r.Account, Limit: r.Limit, Since: since, Pages: r.Pages, Kind: r.Kind, Chats: r.Chats, Thread: r.Thread, Email: b.LoginEmail(r.Email, r.Profile)}
 	sub, rest := arg(r, 0), ""
 	if len(r.Args) > 1 {
 		rest = strings.Join(r.Args[1:], " ")
@@ -250,7 +256,7 @@ func runMail(b *browser.Browser, r Request) (any, error) {
 	default:
 		return nil, errors.New("--account must be work or personal")
 	}
-	o := browser.MailOpts{Tab: r.Tab, Account: r.Account, Limit: r.Limit, Since: since, Folder: r.Folder, Unread: r.Unread}
+	o := browser.MailOpts{Tab: r.Tab, Account: r.Account, Limit: r.Limit, Since: since, Folder: r.Folder, Unread: r.Unread, Email: b.LoginEmail(r.Email, r.Profile)}
 	sub, rest := arg(r, 0), ""
 	if len(r.Args) > 1 {
 		rest = strings.Join(r.Args[1:], " ")
@@ -277,4 +283,36 @@ func runMail(b *browser.Browser, r Request) (any, error) {
 		return b.MailSearch(o, rest)
 	}
 	return nil, fmt.Errorf("mail: unknown subcommand %q (status, open, folders, list, read, search)", sub)
+}
+
+// runPowerBI handles `powerbi <sub> [args]` (Power BI on the web helpers, read-only).
+func runPowerBI(b *browser.Browser, r Request) (any, error) {
+	o := browser.PBIOpts{Tab: r.Tab, Profile: r.Profile, Report: r.Report, NewTab: r.NewTab, Email: b.LoginEmail(r.Email, r.Profile)}
+	sub, rest := arg(r, 0), ""
+	if len(r.Args) > 1 {
+		rest = strings.Join(r.Args[1:], " ")
+	}
+	switch sub {
+	case "", "status":
+		return b.PowerBIStatus(o)
+	case "bookmarks":
+		return b.PowerBIBookmarks(r.Profile, rest)
+	case "open":
+		return b.PowerBIOpen(o, rest)
+	case "pages", "reports":
+		return b.PowerBIPages(o)
+	case "fields":
+		f, err := b.PowerBIFields(o, rest)
+		if err != nil || r.JSON {
+			return f, err
+		}
+		return f.Transcript(), nil
+	case "read":
+		p, err := b.PowerBIRead(o, rest)
+		if err != nil || r.JSON {
+			return p, err
+		}
+		return p.Transcript(), nil
+	}
+	return nil, fmt.Errorf("powerbi: unknown subcommand %q (status, bookmarks, open, pages, read, fields)", sub)
 }

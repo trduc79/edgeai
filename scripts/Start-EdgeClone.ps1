@@ -12,14 +12,14 @@
   then stick inside the clone.
 
 .EXAMPLE
-  .\Start-EdgeClone.ps1                       # first run copies "Default", then launches on port 9222
+  .\Start-EdgeClone.ps1                       # first run copies the OR work profile ("Profile 1"), then launches on port 9333
   .\Start-EdgeClone.ps1 -Refresh              # re-copy from your real profile
   .\Start-EdgeClone.ps1 -ProfileName "Profile 1" -Port 9333
 #>
 [CmdletBinding()]
 param(
   [ValidateSet('stable','beta','dev','canary')] [string]$Channel = 'stable',
-  [string]$ProfileName = 'Default',
+  [string]$ProfileName = 'Profile 1',
   [string]$CloneDir = (Join-Path $env:LOCALAPPDATA 'EdgeAIControl\User Data'),
   [int]$Port = 9333,
   [switch]$Refresh,

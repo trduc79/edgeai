@@ -30,7 +30,7 @@ param(
   [ValidateSet('stable','beta','dev','canary')] [string]$Channel = 'stable',
   # Clone mode: the dedicated profile copy and its debug port.
   [string]$CloneDir = (Join-Path $env:LOCALAPPDATA 'EdgeAIControl\User Data'),
-  [string]$ProfileName = 'Default',
+  [string]$ProfileName = 'Profile 1',
   [int]$Port = 9333,
   # Clone mode: unpacked dev extension folder(s) to load on every (re)launch.
   # Defaults to the repo's extension\ monitor; pass -LoadExtension @() to load

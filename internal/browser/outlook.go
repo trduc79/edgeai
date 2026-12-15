@@ -141,6 +141,7 @@ type MailOpts struct {
 	Since   time.Time
 	Folder  string // folder to open first: index, id, name or Parent/Child
 	Unread  bool   // list/search: only unread messages
+	Email   string // work account to pick on Microsoft's "Pick an account" screen (EDGE_LOGIN_EMAIL)
 }
 
 type mailState struct {
@@ -191,10 +192,20 @@ func (b *Browser) mailTab(o MailOpts) (sid, id string, st mailState, err error) 
 		return
 	}
 	deadline := time.Now().Add(45 * time.Second)
+	login := &msLogin{App: "Outlook", Email: o.Email}
 	for {
 		err = b.mailCall(sid, "state()", &st)
 		if err == nil && st.SignedIn {
 			return
+		}
+		if err == nil {
+			clicked, e := b.msLoginStep(sid, id, st.Host, isMicrosoftLoginHost(st.Host), login)
+			if e != nil {
+				return "", "", st, e
+			}
+			if clicked {
+				continue
+			}
 		}
 		if time.Now().After(deadline) {
 			if err != nil {

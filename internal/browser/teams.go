@@ -129,6 +129,7 @@ type TeamsOpts struct {
 	Kind    string // search: messages | people | files | ...
 	Chats   int    // find: how many recent chats to scan
 	Thread  string // read: id of a channel post whose whole thread to read
+	Email   string // work account to pick on Microsoft's "Pick an account" screen (EDGE_LOGIN_EMAIL)
 }
 
 // ParseSince accepts 2025-01-31, 2025-01-31T10:00, RFC 3339, or a relative age
@@ -205,10 +206,20 @@ func (b *Browser) teamsTab(o TeamsOpts) (sid, id string, st teamsState, err erro
 		return
 	}
 	deadline := time.Now().Add(45 * time.Second)
+	login := &msLogin{App: "Teams", Email: o.Email}
 	for {
 		err = b.teamsCall(sid, "state()", &st)
 		if err == nil && st.SignedIn {
 			return
+		}
+		if err == nil {
+			clicked, e := b.msLoginStep(sid, id, st.Host, isMicrosoftLoginHost(st.Host), login)
+			if e != nil {
+				return "", "", st, e
+			}
+			if clicked {
+				continue
+			}
 		}
 		if time.Now().After(deadline) {
 			if err != nil {

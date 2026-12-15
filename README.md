@@ -32,7 +32,7 @@ Edge then writes a `DevToolsActivePort` file into `%LOCALAPPDATA%\Microsoft\Edge
 
 ### CLONE mode
 ```powershell
-.\scripts\Start-EdgeClone.ps1            # copies "Default" profile once, launches with port 9222
+.\scripts\Start-EdgeClone.ps1            # copies the OR work profile ("Profile 1") once, launches with port 9333
 .\scripts\Start-EdgeClone.ps1 -Refresh   # re-copy from your real profile
 $env:EDGE_USER_DATA_DIR = "$env:LOCALAPPDATA\EdgeAIControl\User Data"
 bin\edgeai.exe status
@@ -127,7 +127,7 @@ Delete `.tools\` to remove it completely.
 - **Clone mode**: see `config\clone-mode.example.json`.
 - **Load the endpoint from `.env`**: `.vscode\mcp.json` runs `scripts\Start-EdgeAIMCP.ps1`, which loads the repo's `.env` (e.g. `EDGE_CDP_ENDPOINT=http://127.0.0.1:9333`) and then starts `edgeai mcp`. Variables already set in the client's `env` block or shell take precedence. Use `-EnvFile <path>` or `-AllowEval` as extra args after the script path.
 
-Tools: `edge_status, edge_tabs, edge_select_tab, edge_new_tab, edge_close_tab, edge_navigate, edge_back, edge_snapshot, edge_text, edge_query, edge_click, edge_type, edge_press, edge_scroll, edge_wait_for, edge_dialog, edge_screenshot`, the Microsoft Teams readers `teams_chats, teams_read, teams_search, teams_find` (see *Microsoft Teams*), the Outlook mail readers `mail_folders, mail_list, mail_search, mail_read` (see *Outlook mail*), the bookmark tools `edge_bookmarks, edge_open_bookmark`, plus `edge_evaluate` when enabled (see below).
+Tools: `edge_status, edge_tabs, edge_select_tab, edge_new_tab, edge_close_tab, edge_navigate, edge_back, edge_snapshot, edge_text, edge_query, edge_click, edge_type, edge_press, edge_scroll, edge_wait_for, edge_dialog, edge_screenshot`, the Microsoft Teams readers `teams_chats, teams_read, teams_search, teams_find` (see *Microsoft Teams*), the Outlook mail readers `mail_folders, mail_list, mail_search, mail_read` (see *Outlook mail*), the Power BI readers `powerbi_bookmarks, powerbi_open, powerbi_pages, powerbi_read, powerbi_fields` (see *Power BI*), the bookmark tools `edge_bookmarks, edge_open_bookmark`, plus `edge_evaluate` when enabled (see below).
 
 The agent's usual loop is: `edge_snapshot` → choose a `[ref]` → `edge_click` / `edge_type` → read the feedback → snapshot again.
 
@@ -272,6 +272,39 @@ edgeai mail search "from:anna invoice" --folder inbox    # Outlook's search box;
 **Two accounts.** Use one clone per account, as described under *Microsoft Teams* (`Start-EdgeClone.ps1 -ProfileName ... -CloneDir ... -Port ...`, then `edgeai --endpoint http://127.0.0.1:<port> mail ...`).
 
 Mail holds confidential company and customer data. Point this only at mailboxes and messages you are allowed to process this way; see *Security and compliance*.
+
+## Power BI
+
+Reads the bookmarked Power BI reports (published apps and reports on `app.powerbi.com` or `app.fabric.microsoft.com`) from the open tab. Read-only: it never changes a slicer, filter, export or setting, never reads tokens and never calls the Power BI REST API. The only clicks are on the navigation pane, to open another page or report.
+
+```powershell
+edgeai powerbi bookmarks              # your bookmarked Power BI pages: index, title, kind, folder
+edgeai powerbi open "mid recon"       # open one (index or words, or a Power BI URL) in a new tab, wait until it renders
+edgeai powerbi pages                  # reports of the app and pages of the open report
+edgeai powerbi read                   # the open page as text (--json for structure)
+edgeai powerbi read "Rolling Weeks"   # open a page (index or name) and read it
+edgeai powerbi read --report 6 2      # switch report (index or name from `pages`), then page 2
+edgeai powerbi status                 # which tab, signed in, report, page, data updated
+edgeai powerbi fields                 # which fields (table + column/measure) each visual uses
+```
+
+`read` returns the report notes, the **slicer selections** (date range, currency, filters, each with its caption), KPI cards, tables (the rows Power BI has rendered), chart axes and data labels, and the filter pane. It waits for the report to render (a big report can take a minute) and says so if it timed out. Charts are best-effort: you get the labels Power BI exposes, so use `screenshot --tab <id>` to see the page itself. Only visuals rendered on screen are read, so a long page or a scrolling table can be partial; the output says when a table scrolls.
+
+**Which fields a visual uses (`fields`).** Power BI shows the field wells (Rows, Values, X-axis, ...) only in the Edit view, and a report opened *inside an app* has no Edit button. Open the same report from its workspace instead: `groups/<workspace>/reports/<id>/<page>` rather than `groups/<workspace>/apps/<app>/reports/<id>/<page>`. Give `powerbi fields` an app report and it derives that workspace URL itself and opens it in a new tab (left open), so you can keep working from the app URL. On a workspace report it switches to Editing, opens the Selection pane, selects each visual from that pane (never by clicking in the visual, so no data point is clicked and no cross-filter applied), reads its wells, then closes the pane and switches back to Viewing. Output per visual: its Selection-pane name, group, visual type, and each field as `'TABLE'[COLUMN]` (with the name shown in the well when it was renamed), plus filters set on that visual (`is (All)` ones and empty wells are left out of the text; `--json` has them). It never saves; Editing changes nothing until someone saves. A page takes about a minute. Needs edit rights on the report. To read another page, pass its name in view mode (`powerbi fields "Rolling Weeks"`).
+
+**Sign-in.** The profile must be signed in to Power BI. The OR work clone (`Profile 1`, see below) already is when its work account is. Use the *work* profile, not a personal one.
+
+**Microsoft sign-in screen (Teams, Outlook and Power BI share it).** A signed-in profile passes through `login.microsoftonline.com` without stopping, and once an account is chosen Microsoft does not ask again for hours, so this only matters after the session lapses. Then:
+
+- If a login email is known, and the page is the "Pick an account" list, the tile of **that account only** is clicked. The email is, in order: `--login-email`, `EDGE_LOGIN_EMAIL`, or the email the browser profile is signed in with (from Edge's `Local State`, for `--profile` / the last-used profile). "Use another account" is never touched, and if the account is not in the list the command stops and says so.
+- If Microsoft then asks for a **password**, a verification (MFA, approval, code) or anything else, the command stops at once with a `SIGN-IN NEEDED` error that names the tab and the step; you complete it in that tab and run the command again. Nothing is ever typed or entered for you.
+- With no usable email, any sign-in page that stays up for more than a few seconds gives the same `SIGN-IN NEEDED` error.
+
+**Which profile.** `Start-EdgeClone.ps1` and `Start-EdgeAISession.ps1` now clone the OR work profile (`Profile 1`) by default; the personal profile is `Default`. If your machine numbers profiles differently, pass `-ProfileName` (check `edge://version`, "Profile path"). `powerbi bookmarks` reads the bookmarks of `--profile` / `EDGE_PROFILE`, else the profile Edge used last.
+
+**Layout notes.** Parsing uses the visual type class (`visual-pivotTable`, `visual-slicer`, ...) and ARIA roles, not generated class names, and the app navigation pane (`app-navigation-list`). Reports opened from their workspace list their pages in a `Pages` tab list; both layouts are supported by `pages` and `read`. MCP tools: `powerbi_bookmarks`, `powerbi_open`, `powerbi_pages`, `powerbi_read`, `powerbi_fields`. The Edge monitor extension cannot run these commands.
+
+Reports hold confidential company data. Point this only at reports you are allowed to process this way; see *Security and compliance*.
 
 ## Bookmarks (favorites)
 

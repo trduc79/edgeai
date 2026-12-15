@@ -284,6 +284,52 @@ func tools(run cmds.Runner, allowEval bool) []tool {
 				return cmds.Request{Cmd: "bookmarks", Args: []string{"open", a.str("bookmark")}, NewTab: a.boolean("newTab"), Profile: a.str("profile")}
 			})},
 	)
+	pbi := func(sub string, build func(a args, r *cmds.Request)) func(a args) (any, error) {
+		return do(func(a args) cmds.Request {
+			r := cmds.Request{Cmd: "powerbi", Args: []string{sub}, Profile: a.str("profile")}
+			build(a, &r)
+			return r
+		})
+	}
+	ts = append(ts,
+		tool{"powerbi_bookmarks", "List the user's bookmarked Power BI pages (reports, apps, dashboards): index, title, kind, folder. " +
+			"Read from the Edge bookmarks file, so it works without a page. Open one with powerbi_open.",
+			schema(map[string]any{"query": desc(pStr, "Words that must all appear in title, URL or folder. Omit to list all Power BI bookmarks."), "profile": pProfile}),
+			pbi("bookmarks", func(a args, r *cmds.Request) {
+				if q := a.str("query"); q != "" {
+					r.Args = append(r.Args, q)
+				}
+			})},
+		tool{"powerbi_open", "Power BI on the web: open a bookmarked Power BI page (index from powerbi_bookmarks, or words from its title) or a Power BI URL in a new tab, " +
+			"and wait until the report has rendered (can take up to a minute). Requires the browser profile to be signed in to Power BI. Read-only navigation.",
+			schema(map[string]any{"bookmark": desc(pStr, "Index from powerbi_bookmarks, search words, or an https Power BI URL"), "profile": pProfile, "tab": desc(pStr, "Reuse this tab instead of opening a new one")}, "bookmark"),
+			do(func(a args) cmds.Request {
+				return cmds.Request{Cmd: "powerbi", Args: []string{"open", a.str("bookmark")}, Profile: a.str("profile"), Tab: a.str("tab")}
+			})},
+		tool{"powerbi_pages", "Power BI on the web: list the reports of the open app and the pages of the open report (index, name, which is open). Read-only.",
+			schema(map[string]any{"tab": pTab}), pbi("pages", func(a args, r *cmds.Request) {})},
+		tool{"powerbi_fields", "Power BI on the web: show which fields each visual of the page uses (table and column or measure per field well: Rows, Values, Axis, ...), plus visual-level filters. " +
+			"Needs the Edit view; a report open inside an app has none, so for an app report this derives the workspace URL and opens that copy in a new tab itself (you need edit rights on it). " +
+			"It switches the report to Editing and back again; it never saves or changes anything. Takes up to a minute or two on a large page.",
+			schema(map[string]any{"page": desc(pStr, "Page index or name (view mode only); omit for the open page"), "json": desc(pBool, "Structured JSON instead of text"), "tab": pTab}),
+			pbi("fields", func(a args, r *cmds.Request) {
+				if v := a.str("page"); v != "" {
+					r.Args = append(r.Args, v)
+				}
+				r.JSON = a.boolean("json")
+			})},
+		tool{"powerbi_read", "Power BI on the web: read the open report page as text: notes, slicer selections (date range, currency, filters), KPI cards, tables, chart axes and data labels, filter pane. " +
+			"Give page (index or name from powerbi_pages) to open another page first, and report to switch report within the app. " +
+			"Never changes slicers or filters. Only visuals rendered on screen are read; use a screenshot to see the page itself. Waits for the report to render.",
+			schema(map[string]any{"page": desc(pStr, "Page index or name from powerbi_pages; omit to read the open page"),
+				"report": desc(pStr, "Report index or name from powerbi_pages to open first"), "json": desc(pBool, "Structured JSON instead of text"), "tab": pTab}),
+			pbi("read", func(a args, r *cmds.Request) {
+				if v := a.str("page"); v != "" {
+					r.Args = append(r.Args, v)
+				}
+				r.Report, r.JSON = a.str("report"), a.boolean("json")
+			})},
+	)
 	if allowEval {
 		ts = append(ts, tool{"edge_evaluate", "Run JavaScript in the page to gather information quickly. Accepts an expression " +
 			"(document.title) or statements with return; await works. Returns {ok, type, value, console, error}. " +
@@ -353,6 +399,7 @@ func Serve(run cmds.Runner, in io.Reader, out io.Writer, allowEval bool) error {
 					"If a click is blocked by a pop-up, the error lists the pop-up's buttons as refs: dismiss it, then retry. " +
 					"Ask the user before submitting forms, purchases, messages or anything irreversible. " +
 					"To find or open a saved site use edge_bookmarks / edge_open_bookmark. " +
+					"For bookmarked Power BI reports use powerbi_bookmarks, powerbi_open, powerbi_pages and powerbi_read; they only read and never change slicers or filters. " +
 					"For Outlook mail (outlook.cloud.microsoft/mail) use mail_folders, mail_list, mail_search and mail_read; they never send or change mail. " +
 					"For Microsoft Teams use the teams_* tools (chats, read, search, find): they parse chats and messages directly.",
 			}, nil)

@@ -19,7 +19,7 @@ import (
 	"edgeai/internal/nativemsg"
 )
 
-var version = "0.5.0"
+var version = "0.6.0"
 
 const usage = `edgeai %s - drive your existing Edge (real profile) over CDP, no extension.
 
@@ -82,6 +82,26 @@ Outlook mail on the web (outlook.cloud.microsoft/mail; read-only, never sends, m
                               Opening an unread message can mark it read, per your Outlook setting
   mail search <query>         Outlook's search box in the open folder (--folder X; from:, subject:,
                               hasattachments:yes work); same options as list
+
+Power BI on the web (app.powerbi.com; read-only, never changes slicers, filters or exports):
+  powerbi [status]            which Power BI tab is used, signed in, report and page open
+  powerbi bookmarks [query]   your bookmarked Power BI pages (index, title, kind, folder)
+  powerbi open <bookmark>     open a bookmarked page (index or words) or a Power BI URL in a new tab
+                              (--tab X reuses that tab) and wait until the report has rendered
+  powerbi pages               reports of the open app and pages of the open report
+  powerbi read [page]         the page as text: slicer selections, cards, tables, chart labels,
+                              filters (--json). page = index or name from 'pages';
+                              --report <index|name> switches report first. Waits for rendering
+  powerbi fields [page]       which fields (table and column or measure) each visual uses: its field
+                              wells. Needs the Edit view, which reports inside an app do not have, so
+                              for an app report it opens the workspace copy (groups/<ws>/reports/<id>)
+                              in a new tab. It switches that report to Editing and back; it never saves
+  --login-email <email>       EDGE_LOGIN_EMAIL: for Teams, Outlook and Power BI. When the app lands on
+                              Microsoft's "Pick an account" screen, click the tile of this account. Default:
+                              the email the browser profile is signed in with (--profile / last used).
+                              Never types credentials; any other sign-in step stops with "SIGN-IN NEEDED"
+                              for you to finish
+  (screenshot --tab X shows the page itself; sign the profile in to Power BI once)
 
 Bookmarks (Edge favorites, read from the profile's Bookmarks file; Edge need not run to list):
   bookmarks [query]           list bookmarks: index, title, url, folder, added; query = words
@@ -152,6 +172,8 @@ func main() {
 	newTab := fs.Bool("new-tab", false, "")
 	folder := fs.String("folder", "", "")
 	unread := fs.Bool("unread", false, "")
+	report := fs.String("report", "", "")
+	loginEmail := fs.String("login-email", "", "")
 
 	// Allow flags anywhere: split argv into flags and positionals.
 	var flagArgs, pos []string
@@ -282,7 +304,7 @@ func main() {
 	req := cmds.Request{Cmd: cmd, Args: rest, Tab: *tab, Force: *force, Submit: *submit, Append: *appendText,
 		Full: *full, Main: *mainOnly, Selector: *selector, Max: *maxChars, Limit: *limit, Chars: *chars, OnDialog: *onDialog,
 		Account: *account, Since: *since, Pages: *pages, Kind: *kind, Chats: *nChats, JSON: *asJSON, Thread: *thread,
-		Profile: *profile, NewTab: *newTab, Folder: *folder, Unread: *unread}
+		Profile: *profile, NewTab: *newTab, Folder: *folder, Unread: *unread, Report: *report, Email: *loginEmail}
 	switch cmd {
 	case "eval":
 		if *file != "" {
