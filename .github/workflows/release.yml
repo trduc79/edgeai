@@ -1,0 +1,124 @@
+name: Release
+
+# Every push to main/master (i.e. a merged PR) cuts a new version:
+#   1. vet + test
+#   2. bump the latest vX.Y.Z tag (patch by default; put "#minor" or "#major"
+#      in the merge commit message to bump those instead)
+#   3. cross-compile for windows/amd64 and linux/amd64 (Ubuntu)
+#   4. publish a GitHub Release with the binaries + checksums
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# Never let two releases race for the same tag.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.bump.outputs.tag }}
+      version: ${{ steps.bump.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Vet and test
+        run: |
+          go vet ./...
+          go test ./...
+
+      - name: Compute next version
+        id: bump
+        env:
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+        run: |
+          latest=$(git tag --list 'v*.*.*' --sort=-v:refname | head -n1)
+          if [ -z "$latest" ]; then
+            # First release: start from the version hard-coded in main.go.
+            base=$(sed -n 's/^var version = "\(.*\)"/\1/p' cmd/edgeai/main.go)
+            next="v${base:-0.1.0}"
+          else
+            IFS=. read -r major minor patch <<< "${latest#v}"
+            if   grep -qi '#major' <<< "$COMMIT_MSG"; then major=$((major+1)); minor=0; patch=0
+            elif grep -qi '#minor' <<< "$COMMIT_MSG"; then minor=$((minor+1)); patch=0
+            else patch=$((patch+1)); fi
+            next="v${major}.${minor}.${patch}"
+          fi
+          echo "Latest: ${latest:-<none>}  ->  Next: $next"
+          echo "tag=$next" >> "$GITHUB_OUTPUT"
+          echo "version=${next#v}" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - goos: windows
+            goarch: amd64
+            ext: .exe
+          - goos: linux
+            goarch: amd64
+            ext: ""
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Build ${{ matrix.goos }}/${{ matrix.goarch }}
+        env:
+          CGO_ENABLED: "0"
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          name="edgeai_${{ needs.version.outputs.version }}_${{ matrix.goos }}_${{ matrix.goarch }}${{ matrix.ext }}"
+          mkdir -p dist
+          go build -trimpath \
+            -ldflags "-s -w -X main.version=${{ needs.version.outputs.version }}" \
+            -o "dist/$name" ./cmd/edgeai
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: edgeai-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+
+      - name: Create tag and GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          gh release create "$TAG" dist/* \
+            --target "$GITHUB_SHA" \
+            --title "$TAG" \
+            --generate-notes
