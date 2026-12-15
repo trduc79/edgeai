@@ -19,7 +19,7 @@ import (
 	"edgeai/internal/nativemsg"
 )
 
-var version = "0.3.0"
+var version = "0.4.0"
 
 const usage = `edgeai %s - drive your existing Edge (real profile) over CDP, no extension.
 
@@ -56,6 +56,21 @@ Commands:
   screenshot [file.png]       (--full for full page)
   eval <js> | --file x.js     run JavaScript (expression, or statements with return; await ok).
                               Prints {ok,type,value,console,error}; --max N caps the value size
+
+Microsoft Teams (personal teams.live.com/v2, work teams.cloud.microsoft), read-only:
+  teams [status]              which Teams tab is used, account type, signed-in user
+  teams open personal|work    open a Teams tab (sign in once if asked)
+  teams chats [filter]        chats (and, in work Teams, channels with their team), most recent
+                              first (--limit N, default 30)
+  teams read [chat]           messages as a transcript; chat = index | id | name (a chat or a
+                              channel), or the one open now (--limit N newest, default 50;
+                              --since 2025-01-31|7d loads back to that date; --pages N extra
+                              history loads; --thread <postId> = a channel post's whole thread; --json)
+  teams search <query>        Teams search box (--kind messages|people|files..., default
+                              messages; --limit N, default 25)
+  teams find <text>           scan the recent chats' history in the page, case/accent-insensitive
+                              (--chats N recent chats, default 10; --since; --limit N per chat)
+  --account personal|work picks the Teams tab when both are open.
 
 Every action (goto, back, click, type, press) prints feedback: url, title, navigated,
 HTTP status, newTab (auto-selected), dialog, pageErrors, warnings and a "next" hint.
@@ -108,11 +123,18 @@ func main() {
 	idle := fs.Duration("idle", 30*time.Minute, "")
 	foreground := fs.Bool("foreground", false, "")
 	showVersion := fs.Bool("version", false, "")
+	account := fs.String("account", "", "")
+	since := fs.String("since", "", "")
+	pages := fs.Int("pages", 0, "")
+	kind := fs.String("kind", "", "")
+	nChats := fs.Int("chats", 0, "")
+	asJSON := fs.Bool("json", false, "")
+	thread := fs.String("thread", "", "")
 
 	// Allow flags anywhere: split argv into flags and positionals.
 	var flagArgs, pos []string
 	boolFlags := map[string]bool{"allow-eval": true, "submit": true, "append": true, "full": true, "force": true,
-		"main": true, "no-session": true, "foreground": true, "version": true, "help": true, "h": true}
+		"main": true, "no-session": true, "foreground": true, "version": true, "help": true, "h": true, "json": true}
 	argv := os.Args[1:]
 	for i := 0; i < len(argv); i++ {
 		a := argv[i]
@@ -205,10 +227,15 @@ func main() {
 	// Choose how to run: through a running session, or directly.
 	var run cmds.Runner
 	via := "direct connection"
+	staleSession := ""
 	if !*noSession {
 		if c, err := daemon.Connect(opts); err == nil {
 			run = c
 			via = fmt.Sprintf("session pid %d", c.St.PID)
+			if c.St.Version != version {
+				staleSession = fmt.Sprintf("\nHint: the running session (pid %d) is edgeai %s, this is %s. Restart it to get new commands: "+
+					"edgeai stop, then edgeai serve (the keepalive task restarts it by itself), or add --no-session.", c.St.PID, c.St.Version, version)
+			}
 		}
 	}
 	if run == nil {
@@ -231,7 +258,8 @@ func main() {
 	}
 
 	req := cmds.Request{Cmd: cmd, Args: rest, Tab: *tab, Force: *force, Submit: *submit, Append: *appendText,
-		Full: *full, Main: *mainOnly, Selector: *selector, Max: *maxChars, Limit: *limit, Chars: *chars, OnDialog: *onDialog}
+		Full: *full, Main: *mainOnly, Selector: *selector, Max: *maxChars, Limit: *limit, Chars: *chars, OnDialog: *onDialog,
+		Account: *account, Since: *since, Pages: *pages, Kind: *kind, Chats: *nChats, JSON: *asJSON, Thread: *thread}
 	switch cmd {
 	case "eval":
 		if *file != "" {
@@ -252,6 +280,9 @@ func main() {
 	res, err := run.Run(req)
 	if err != nil {
 		run.Close()
+		if staleSession != "" && strings.Contains(err.Error(), "unknown command") {
+			err = fmt.Errorf("%w%s", err, staleSession)
+		}
 		fail(err)
 	}
 	switch v := res.(type) {
@@ -305,6 +336,7 @@ var nativeHostAllow = map[string]bool{
 	"status": true, "tabs": true, "select": true, "open": true, "close": true,
 	"goto": true, "back": true, "snapshot": true, "text": true, "query": true,
 	"click": true, "type": true, "press": true, "scroll": true, "wait": true,
+	"teams": true,
 }
 
 // nativeRequest is the JSON an extension sends per message.

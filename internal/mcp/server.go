@@ -171,6 +171,54 @@ func tools(run cmds.Runner, allowEval bool) []tool {
 		{"edge_screenshot", "PNG screenshot of a tab (brings it to front).", schema(map[string]any{"tab": pTab, "fullPage": pBool}),
 			do(func(a args) cmds.Request { return cmds.Request{Cmd: "screenshot", Full: a.boolean("fullPage")} })},
 	}
+	pAccount := desc(pStr, `"personal" (teams.live.com) or "work" (teams.cloud.microsoft). Only needed when both are open.`)
+	teams := func(sub string, build func(a args, r *cmds.Request)) func(a args) (any, error) {
+		return do(func(a args) cmds.Request {
+			r := cmds.Request{Cmd: "teams", Args: []string{sub}, Account: a.str("account"), Since: a.str("since"),
+				Pages: int(a.num("pages", 0)), Limit: int(a.num("limit", 0))}
+			build(a, &r)
+			return r
+		})
+	}
+	withArg := func(k string) func(a args, r *cmds.Request) {
+		return func(a args, r *cmds.Request) {
+			if v := a.str(k); v != "" {
+				r.Args = append(r.Args, v)
+			}
+		}
+	}
+	ts = append(ts,
+		tool{"teams_chats", "Microsoft Teams: list chats (most recent first) and, in work Teams, channels (with their team): index, stable id, title, last message preview, time, unread. " +
+			"Works on personal Teams (teams.live.com/v2) and work Teams (teams.cloud.microsoft) open in a tab.",
+			schema(map[string]any{"filter": desc(pStr, "Only chats whose title or last message contains this (case/accent-insensitive)"),
+				"limit": desc(pNum, "Max chats (default 30); more are loaded by scrolling the list"), "account": pAccount, "tab": pTab}),
+			teams("chats", withArg("filter"))},
+		tool{"teams_read", "Microsoft Teams: open a chat or channel and return its messages as a transcript (time, author, text, quotes, files, reactions). " +
+			"Channels show posts with their replies; a post with collapsed replies names the thread id to read in full. " +
+			"Loads older history by scrolling up as needed. Omit chat to read the one open now.",
+			schema(map[string]any{"chat": desc(pStr, "Chat or channel: index or id from teams_chats (ids are stable), or a name (exact title first, then substring)"),
+				"limit":   desc(pNum, "Newest N messages (default 50; 500 with since)"),
+				"since":   desc(pStr, "Load back to this date: 2025-01-31, 2025-01-31T09:00, or an age like 7d, 12h, 2w"),
+				"pages":   desc(pNum, "Extra 'scroll up' loads of older history"),
+				"json":    desc(pBool, "Structured JSON instead of a transcript"),
+				"thread":  desc(pStr, "Channel post id: read that post's whole thread (all replies)"),
+				"account": pAccount, "tab": pTab}),
+			teams("read", func(a args, r *cmds.Request) {
+				withArg("chat")(a, r)
+				r.JSON, r.Thread = a.boolean("json"), a.str("thread")
+			})},
+		tool{"teams_search", "Microsoft Teams: search with the Teams search box and return the results of one tab (default messages: chat, author, time, text). " +
+			"The server index can miss messages (especially personal Teams); use teams_find for an exhaustive scan of recent chats.",
+			schema(map[string]any{"query": pStr, "kind": desc(pStr, "Results tab: messages (default), people, files, or another tab the page offers"),
+				"limit": desc(pNum, "Max results (default 25; pages through results)"), "account": pAccount, "tab": pTab}, "query"),
+			teams("search", func(a args, r *cmds.Request) { withArg("query")(a, r); r.Kind = a.str("kind") })},
+		tool{"teams_find", "Microsoft Teams: scan the history of the most recent chats in the page for text (case- and accent-insensitive). " +
+			"Slower than teams_search but does not depend on the search index. Returns hits with chat, time, author, text.",
+			schema(map[string]any{"text": pStr, "chats": desc(pNum, "How many recent chats to scan (default 10)"),
+				"since": desc(pStr, "Only messages since: 2025-01-31 or 7d"), "limit": desc(pNum, "Messages to load per chat (default 150)"),
+				"account": pAccount, "tab": pTab}, "text"),
+			teams("find", func(a args, r *cmds.Request) { withArg("text")(a, r); r.Chats = int(a.num("chats", 0)) })},
+	)
 	if allowEval {
 		ts = append(ts, tool{"edge_evaluate", "Run JavaScript in the page to gather information quickly. Accepts an expression " +
 			"(document.title) or statements with return; await works. Returns {ok, type, value, console, error}. " +
@@ -238,7 +286,8 @@ func Serve(run cmds.Runner, in io.Reader, out io.Writer, allowEval bool) error {
 					"Typical loop: edge_tabs -> edge_snapshot -> edge_click/edge_type by [ref] -> read the returned feedback -> edge_snapshot again. " +
 					"Every action returns feedback: url/title, navigated, HTTP status, newTab (auto-selected), dialog, pageErrors, warnings, next. " +
 					"If a click is blocked by a pop-up, the error lists the pop-up's buttons as refs: dismiss it, then retry. " +
-					"Ask the user before submitting forms, purchases, messages or anything irreversible.",
+					"Ask the user before submitting forms, purchases, messages or anything irreversible. " +
+					"For Microsoft Teams use the teams_* tools (chats, read, search, find): they parse chats and messages directly.",
 			}, nil)
 		case "ping":
 			send(m.ID, map[string]any{}, nil)

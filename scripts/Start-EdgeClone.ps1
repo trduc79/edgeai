@@ -80,8 +80,16 @@ $edgeArgs = @(
   # Edge 135+ rejects the CDP WebSocket upgrade unless the caller's origin is
   # allowed; edgeai's client sends no Origin, so allow all (loopback-only port).
   '--remote-allow-origins=*',
-  '--no-first-run', '--no-default-browser-check'
+  '--no-first-run', '--no-default-browser-check',
+  # Keep pages live when the clone window is in the background, minimized or
+  # covered: web apps such as Teams stop rendering a hidden page, which breaks
+  # automation of an unattended window.
+  '--disable-backgrounding-occluded-windows',
+  '--disable-renderer-backgrounding',
+  '--disable-background-timer-throttling'
 ) + $ExtraArgs
+# Chromium honours only the last --disable-features switch, so collect them.
+$disableFeatures = @('CalculateNativeWinOcclusion')
 
 if ($LoadExtension.Count) {
   # Resolve to absolute paths (Edge needs them) and verify each is an unpacked
@@ -94,8 +102,9 @@ if ($LoadExtension.Count) {
     $p
   }
   $edgeArgs += "--load-extension=$($extPaths -join ',')"
-  $edgeArgs += '--disable-features=DisableLoadExtensionCommandLineSwitch'
+  $disableFeatures += 'DisableLoadExtensionCommandLineSwitch'
 }
+$edgeArgs += "--disable-features=$($disableFeatures -join ',')"
 
 Write-Host "Launching: $edge $($edgeArgs -join ' ')" -ForegroundColor Cyan
 Start-Process -FilePath $edge -ArgumentList $edgeArgs | Out-Null

@@ -126,7 +126,7 @@ Delete `.tools\` to remove it completely.
 - **VS Code (Copilot agent mode)**: copy `config\vscode-mcp.example.json` to `.vscode\mcp.json`.
 - **Clone mode**: see `config\clone-mode.example.json`.
 
-Tools: `edge_status, edge_tabs, edge_select_tab, edge_new_tab, edge_close_tab, edge_navigate, edge_back, edge_snapshot, edge_text, edge_query, edge_click, edge_type, edge_press, edge_scroll, edge_wait_for, edge_dialog, edge_screenshot`, plus `edge_evaluate` when enabled (see below).
+Tools: `edge_status, edge_tabs, edge_select_tab, edge_new_tab, edge_close_tab, edge_navigate, edge_back, edge_snapshot, edge_text, edge_query, edge_click, edge_type, edge_press, edge_scroll, edge_wait_for, edge_dialog, edge_screenshot`, the Microsoft Teams readers `teams_chats, teams_read, teams_search, teams_find` (see *Microsoft Teams*), plus `edge_evaluate` when enabled (see below).
 
 The agent's usual loop is: `edge_snapshot` → choose a `[ref]` → `edge_click` / `edge_type` → read the feedback → snapshot again.
 
@@ -189,6 +189,53 @@ edgeai eval --file .\scripts\collect.js --max 50000
   - The value is capped at `--max` characters (default 20,000).
 - `eval` is always available in the CLI. For an **AI agent** over MCP it's **opt-in**: start the server with `mcp --allow-eval` (see `config\claude_desktop_config.with-eval.example.json`) or set `EDGE_ALLOW_EVAL=1`. In your real profile, page scripts can read session data, so keep it off unless you need it.
 
+## Microsoft Teams
+Read Teams chats, channels and search results from a Teams tab that is already signed in. Both kinds of Teams run the same web app, so one set of commands covers both:
+
+| | URL | Typical profile |
+|---|---|---|
+| **personal** | `https://teams.live.com/v2/` | your Microsoft account (the default profile) |
+| **work** | `https://teams.cloud.microsoft/` (or `teams.microsoft.com`) | a work or school account |
+
+```powershell
+edgeai teams                                  # which Teams tab is used: account type, view, open chat
+edgeai teams open personal                    # open a Teams tab (open work = teams.cloud.microsoft); sign in once if asked
+edgeai teams chats                            # chats, most recent first: index, stable id, title, preview, time, unread
+edgeai teams chats "data team" --limit 100    # filter by title/last message (case- and accent-insensitive)
+edgeai teams read "An Vo"                     # newest 50 messages as a transcript
+edgeai teams read 4 --limit 200               # by index from `teams chats`...
+edgeai teams read "19:abc...@thread.v2" --since 2025-01-01   # ...or by id (stable), loading back to a date (or 7d, 12h, 2w)
+edgeai teams read                             # the chat or channel that is open now
+edgeai teams read <channel> --thread 1794461723692   # one channel post with all of its replies
+edgeai teams search "invoice" --limit 50      # the Teams search box: messages tab (chat, author, time, text)
+edgeai teams search "nguyen" --kind people    # another results tab (people, files, ... as the page offers)
+edgeai teams find "cam on" --chats 20         # scan the 20 most recent chats' history in the page for text
+```
+
+**What you get**
+- **`read`** prints a compact transcript: one line per message with time, author and text. Under each message come the quoted reply, files and reactions, and system events show as `* ...`. `--json` gives the same data structured.
+- **Channels** (work Teams) appear in `teams chats` with `kind: "Channel"` and their `team`. `read` shows each post with the replies Teams displays under it. When replies are collapsed, it names the post id so you can read the whole thread with `--thread <id>`.
+- **History** loads the way you would load it yourself, by scrolling the pane up. `read` keeps going until it has `--limit` messages or reaches `--since`, or until the conversation starts ("start of the conversation reached"), all within about 2.5 minutes.
+- **Search vs. find:**
+  - `search` uses Teams' own server index. It is fast, but in personal Teams it misses many messages.
+  - `find` opens each recent chat, loads its history and matches text itself, ignoring case and accents ("cam on" finds "cảm ơn"). It is slower, roughly 3 to 10 s per chat.
+- **Choosing the tab:** the Teams tab is found by URL. With both kinds open, pick one with `--account personal|work`, or name a tab with `--tab`.
+- **MCP:** `teams_chats`, `teams_read` (`chat`, `limit`, `since`, `pages`, `thread`, `json`), `teams_search` (`query`, `kind`, `limit`) and `teams_find` (`text`, `chats`, `since`, `limit`).
+
+**How it works.** It drives the open Teams tab the way a user would: clicking a chat, scrolling up, using the search box. It reads what Teams renders through Teams' stable `data-tid` attributes and element ids. It never reads tokens or calls Teams' APIs. It reads only and never posts messages, but it does change what that tab shows, such as the open chat and the search page.
+
+**Hidden windows.** Teams does not update a page while its window is hidden, for example when the window is minimized or covered by other windows. Before each Teams command, `edgeai` brings the tab to the front and restores a minimized window. If the window is still covered, `edgeai` forces rendering while it waits, using tiny 1×1 screenshots. `Start-EdgeClone.ps1` launches clones with Edge's background and occlusion throttling turned off, so an unattended clone keeps rendering anyway.
+
+**One clone per account.** A work account usually lives in a different Edge profile. Clone it into its own folder on its own port, and sign in there once:
+```powershell
+.\scripts\Start-EdgeClone.ps1 -ProfileName "Profile 8" -CloneDir "$env:LOCALAPPDATA\EdgeAIControl\Work" -Port 9334
+edgeai --endpoint http://127.0.0.1:9334 teams open work
+edgeai --endpoint http://127.0.0.1:9334 teams chats
+```
+(`edge://version` → *Profile path* shows a profile's folder name.)
+
+Work chats can hold confidential company and customer data. Point this only at accounts and conversations you are allowed to process this way; see *Security and compliance*.
+
 ## Use from the command line
 ```powershell
 edgeai tabs
@@ -215,7 +262,8 @@ A target can be a snapshot ref (`12`), `text=Some label`, or a CSS selector (`#e
 ```
 cmd/edgeai/          CLI + entry point
 internal/cdp/        WebSocket client, CDP connection, endpoint discovery
-internal/browser/    tabs, snapshot/refs, input, screenshots, feedback/events, query/eval (+ tests)
+internal/browser/    tabs, snapshot/refs, input, screenshots, feedback/events, query/eval (+ tests);
+                     teams.go + teamslib.go: Microsoft Teams chats/channels/search readers
 internal/cmds/       command layer shared by CLI, MCP and the session
 internal/daemon/     edgeai serve: local session server, client, background start (+ tests)
 internal/mcp/        MCP JSON-RPC stdio server (+ tests)

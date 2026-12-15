@@ -38,6 +38,7 @@ type Browser struct {
 	selected string            // targetId
 	ev       *events
 	enabled  map[string]bool // sessionId -> feedback domains enabled
+	pump     map[string]bool // sessionId -> page is hidden: force frames while waiting (Teams)
 }
 
 // Tab describes one open tab.

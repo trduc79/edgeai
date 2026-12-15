@@ -29,6 +29,15 @@ type Request struct {
 	Limit    int      `json:"limit,omitempty"`    // snapshot/query element cap
 	Chars    int      `json:"chars,omitempty"`    // query: text chars per element
 	OnDialog string   `json:"onDialog,omitempty"` // accept | dismiss | leave
+
+	// teams
+	Account string `json:"account,omitempty"` // personal | work
+	Since   string `json:"since,omitempty"`   // 2025-01-31 | 7d | 12h
+	Pages   int    `json:"pages,omitempty"`   // extra loads of older history
+	Kind    string `json:"kind,omitempty"`    // search results tab: messages | people | files ...
+	Chats   int    `json:"chats,omitempty"`   // find: recent chats to scan
+	JSON    bool   `json:"json,omitempty"`    // structured output instead of a transcript
+	Thread  string `json:"thread,omitempty"`  // read: a channel post id, to read its whole thread
 }
 
 // Image is a binary (PNG) result.
@@ -172,6 +181,45 @@ func Run(b *browser.Browser, r Request) (any, error) {
 			return nil, errors.New("eval: give JavaScript as an argument or with --file script.js")
 		}
 		return b.Eval(r.Tab, code, r.Max)
+	case "teams":
+		return runTeams(b, r)
 	}
 	return nil, fmt.Errorf("unknown command %q", r.Cmd)
+}
+
+// runTeams handles `teams <sub> [args]` (Microsoft Teams web helpers).
+func runTeams(b *browser.Browser, r Request) (any, error) {
+	since, err := browser.ParseSince(r.Since)
+	if err != nil {
+		return nil, err
+	}
+	switch r.Account {
+	case "", "personal", "work":
+	default:
+		return nil, errors.New("--account must be personal or work")
+	}
+	o := browser.TeamsOpts{Tab: r.Tab, Account: r.Account, Limit: r.Limit, Since: since, Pages: r.Pages, Kind: r.Kind, Chats: r.Chats, Thread: r.Thread}
+	sub, rest := arg(r, 0), ""
+	if len(r.Args) > 1 {
+		rest = strings.Join(r.Args[1:], " ")
+	}
+	switch sub {
+	case "", "status":
+		return b.TeamsStatus(o)
+	case "open":
+		return b.TeamsOpen(rest)
+	case "chats":
+		return b.TeamsChats(o, rest)
+	case "read":
+		log, err := b.TeamsRead(o, rest)
+		if err != nil || r.JSON {
+			return log, err
+		}
+		return log.Transcript(), nil
+	case "search":
+		return b.TeamsSearch(o, rest)
+	case "find":
+		return b.TeamsFind(o, rest)
+	}
+	return nil, fmt.Errorf("teams: unknown subcommand %q (status, open, chats, read, search, find)", sub)
 }
