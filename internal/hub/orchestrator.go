@@ -123,16 +123,35 @@ type Node struct {
 	Size    int // group size (default GroupSize)
 
 	NoSpawn bool // tests: never start real processes
+	ID      int  // identity in the group (default: the process id); tests give in-process nodes their own
 
 	started  time.Time
 	abortMu  sync.Mutex
 	abortC   chan struct{}
 	isMaster atomic.Bool
+	demoteC  chan struct{}
+	cur      atomic.Pointer[master] // the master this node is running, while it is one
 
 	// watchdog state of a standby
 	unhealthy time.Time
 	sig       string
 	checked   time.Time
+}
+
+func (n *Node) id() int {
+	if n.ID != 0 {
+		return n.ID
+	}
+	return os.Getpid()
+}
+
+func (n *Node) demoteCh() chan struct{} {
+	n.abortMu.Lock()
+	defer n.abortMu.Unlock()
+	if n.demoteC == nil {
+		n.demoteC = make(chan struct{}, 1)
+	}
+	return n.demoteC
 }
 
 // crash makes a master end the way a killed process does: no marker, no cleanup of the state file.
@@ -154,12 +173,12 @@ func stopMarker() string { return filepath.Join(Dir(), "stopped") }
 
 func (n *Node) beat() {
 	_ = os.MkdirAll(nodesDir(), 0o700)
-	p := filepath.Join(nodesDir(), strconv.Itoa(os.Getpid())+".json")
-	raw, _ := json.Marshal(map[string]any{"pid": os.Getpid(), "started": n.started, "version": n.Version})
+	p := filepath.Join(nodesDir(), strconv.Itoa(n.id())+".json")
+	raw, _ := json.Marshal(map[string]any{"pid": n.id(), "started": n.started, "version": n.Version})
 	_ = os.WriteFile(p, raw, 0o600)
 }
 
-func (n *Node) forget() { _ = os.Remove(filepath.Join(nodesDir(), strconv.Itoa(os.Getpid())+".json")) }
+func (n *Node) forget() { _ = os.Remove(filepath.Join(nodesDir(), strconv.Itoa(n.id())+".json")) }
 
 // LiveNodes counts the processes of the group with a fresh heartbeat (and removes dead ones' files).
 func LiveNodes() int {
@@ -242,10 +261,10 @@ func (n *Node) Run() error {
 			n.beat()
 		}
 	}()
-	logf("node pid %d: standing by", os.Getpid())
+	logf("node %d: standing by", n.id())
 	for {
 		if n.stoppedSinceStart() {
-			logf("node pid %d: group stopped, leaving", os.Getpid())
+			logf("node %d: group stopped, leaving", n.id())
 			return nil
 		}
 		lk, err := tryLock(lockPath())
@@ -254,12 +273,50 @@ func (n *Node) Run() error {
 			time.Sleep(standbyPoll)
 			continue
 		}
+		if n.deferToChosen() { // a promote chose another node: leave the lock for it
+			lk.Unlock()
+			time.Sleep(standbyPoll)
+			continue
+		}
 		n.unhealthy = time.Time{}
-		logf("node pid %d: promoted to master", os.Getpid())
-		err = n.master(lk)
+		logf("node %d: promoted to master", n.id())
+		demoted, err := n.master(lk)
 		lk.Unlock()
+		if demoted { // stepped down on request: back to standing by, the chosen node takes over
+			logf("node %d: stepped down, standing by", n.id())
+			continue
+		}
 		return err
 	}
+}
+
+func promotePath() string { return filepath.Join(Dir(), "promote.json") }
+
+// choosePromote records which standby should take the lock when the master steps down.
+func choosePromote(id int) {
+	raw, _ := json.Marshal(map[string]any{"pid": id, "at": time.Now()})
+	_ = os.WriteFile(promotePath(), raw, 0o600)
+}
+
+// deferToChosen is true while a fresh promote names another node: this one then does not take the lock.
+func (n *Node) deferToChosen() bool {
+	raw, err := os.ReadFile(promotePath())
+	if err != nil {
+		return false
+	}
+	var c struct {
+		PID int       `json:"pid"`
+		At  time.Time `json:"at"`
+	}
+	if json.Unmarshal(raw, &c) != nil || time.Since(c.At) > 10*time.Second {
+		_ = os.Remove(promotePath()) // stale: the chosen node did not come
+		return false
+	}
+	if c.PID == n.id() {
+		_ = os.Remove(promotePath())
+		return false
+	}
+	return true
 }
 
 // ---------------------------------------------------------------- the master
@@ -284,40 +341,47 @@ type master struct {
 	once     sync.Once
 	spawned  time.Time
 	started  time.Time
+	portal   *http.Server
 }
 
-func (n *Node) master(lk *fileLock) error {
+func (n *Node) master(lk *fileLock) (demoted bool, err error) {
 	n.isMaster.Store(true)
 	defer n.isMaster.Store(false)
 	m := &master{node: n, token: newToken(), live: map[string]*liveProfile{}, opening: map[string]*sync.Mutex{},
 		last: time.Now(), started: time.Now(), stop: make(chan struct{})}
+	n.cur.Store(m)
+	defer n.cur.Store(nil)
 	if err := os.MkdirAll(Dir(), 0o700); err != nil {
-		return err
+		return false, err
+	}
+	// A holder file still there means the previous master ended without stepping down (a step down or a clean
+	// stop removes it): that process is gone, so drop its heartbeat instead of showing it as alive.
+	if raw, e := os.ReadFile(holderPath()); e == nil {
+		if prev, e := strconv.Atoi(strings.TrimSpace(string(raw))); e == nil && prev > 0 && prev != os.Getpid() {
+			_ = os.Remove(filepath.Join(nodesDir(), strconv.Itoa(prev)+".json"))
+		}
 	}
 	_ = os.WriteFile(holderPath(), []byte(strconv.Itoa(os.Getpid())), 0o600) // who holds the lock (the lock file itself is unreadable)
 	defer m.shutdown() // also stops the portal
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		return err
+		return false, err
 	}
 	port := ln.Addr().(*net.TCPAddr).Port
 	st := State{PID: os.Getpid(), Port: port, Token: m.token, Started: time.Now(), Idle: n.Idle.String(), Version: n.Version}
-	st.PortalCode = newToken()
-	if pp, err := m.startPortal(st.PortalCode); err == nil {
-		st.Portal = pp
+	if pp, code, err := m.startPortal(); err == nil {
+		st.Portal, st.PortalCode = pp, code
 	} else {
 		logf("portal not started: %v", err)
 	}
-	if err := os.MkdirAll(Dir(), 0o700); err != nil {
-		return err
-	}
+	defer m.closePortal() // free the portal's port before the lock goes, so the next master can use it
 	raw, _ := json.MarshalIndent(st, "", "  ")
 	tmp := statePath() + ".tmp"
 	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return err
+		return false, err
 	}
 	if err := os.Rename(tmp, statePath()); err != nil {
-		return err
+		return false, err
 	}
 	srv := &http.Server{Handler: m.handler(port), ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = srv.Serve(ln) }()
@@ -337,6 +401,9 @@ loop:
 			graceful = true
 			break loop
 		case <-n.abortCh():
+			break loop
+		case <-n.demoteCh():
+			demoted = true
 			break loop
 		case <-tick.C:
 			m.mu.Lock()
@@ -378,8 +445,12 @@ loop:
 	m.mu.Unlock()
 	if graceful {
 		_ = os.Remove(statePath())
+		_ = os.Remove(portalFile()) // a clean stop ends the portal login too
 	}
-	return nil
+	if demoted || graceful {
+		_ = os.Remove(holderPath())
+	}
+	return demoted, nil
 }
 
 // topUp starts standbys until the group is full again (the master that took over from a dead one

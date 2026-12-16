@@ -11,6 +11,7 @@ package hub
 
 import (
 	"crypto/subtle"
+	"errors"
 	_ "embed"
 	"encoding/json"
 	"fmt"
@@ -39,16 +40,44 @@ var playground = map[string]bool{
 	"wait": true, "dialog": true, "screenshot": true, "bookmarks": true, "teams": true, "mail": true, "powerbi": true,
 }
 
-func (m *master) startPortal(token string) (int, error) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return 0, err
+func portalFile() string { return filepath.Join(Dir(), "portal.json") }
+
+// startPortal serves the portal. Its port and login code are kept in portal.json and reused by the
+// next master, so an open portal page (and its cookie) keeps working when the master is replaced:
+// it only has to wait for the new master to bind the same port. A clean stop deletes the file.
+func (m *master) startPortal() (port int, code string, err error) {
+	var prev struct {
+		Port int    `json:"port"`
+		Code string `json:"code"`
 	}
-	port := ln.Addr().(*net.TCPAddr).Port
-	srv := &http.Server{Handler: m.portalHandler(port, token), ReadHeaderTimeout: 10 * time.Second}
-	go func() { _ = srv.Serve(ln) }()
-	go func() { <-m.stop; _ = srv.Close() }()
-	return port, nil
+	if raw, e := os.ReadFile(portalFile()); e == nil {
+		_ = json.Unmarshal(raw, &prev)
+	}
+	code = prev.Code
+	if len(code) < 32 {
+		code = newToken()
+	}
+	var ln net.Listener
+	if prev.Port > 0 {
+		ln, err = net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", prev.Port))
+	}
+	if ln == nil {
+		if ln, err = net.Listen("tcp", "127.0.0.1:0"); err != nil {
+			return 0, "", err
+		}
+	}
+	port = ln.Addr().(*net.TCPAddr).Port
+	raw, _ := json.Marshal(map[string]any{"port": port, "code": code})
+	_ = os.WriteFile(portalFile(), raw, 0o600)
+	m.portal = &http.Server{Handler: m.portalHandler(port, code), ReadHeaderTimeout: 10 * time.Second}
+	go func() { _ = m.portal.Serve(ln) }()
+	return port, code, nil
+}
+
+func (m *master) closePortal() {
+	if m.portal != nil {
+		_ = m.portal.Close()
+	}
 }
 
 func (m *master) portalHandler(port int, token string) http.Handler {
@@ -143,6 +172,26 @@ func (m *master) portalHandler(port int, token string) http.Handler {
 		writeJSON(w, encode(map[string]any{"profile": lp.spec.Name, "where": lp.spec.Desc()}, nil))
 	}))
 
+	mux.HandleFunc("/api/node/kill", api(true, func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			PID int `json:"pid"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&in); err != nil {
+			writeJSON(w, Response{Error: "bad request"})
+			return
+		}
+		writeJSON(w, encode(m.killNode(in.PID)))
+	}))
+	mux.HandleFunc("/api/node/promote", api(true, func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			PID int `json:"pid"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&in); err != nil {
+			writeJSON(w, Response{Error: "bad request"})
+			return
+		}
+		writeJSON(w, encode(m.promoteNode(in.PID)))
+	}))
 	mux.HandleFunc("/api/cache", api(false, func(w http.ResponseWriter, r *http.Request) {
 		res, err := powerbi.PowerBICache("")
 		if err != nil {
@@ -221,7 +270,7 @@ func (m *master) info() map[string]any {
 		}
 		age := time.Since(fi.ModTime())
 		role := "standby"
-		if pid == os.Getpid() {
+		if pid == m.node.id() {
 			role = "master"
 		}
 		nodes = append(nodes, nodeInfo{PID: pid, Alive: age < beatStale, AgeSec: int(age.Seconds()), Role: role})
@@ -245,7 +294,7 @@ func (m *master) info() map[string]any {
 		l.Edge = []EdgeProfile{}
 	}
 	return map[string]any{
-		"master": map[string]any{"pid": os.Getpid(), "version": m.node.Version, "requests": reqs, "idleFor": idle,
+		"master": map[string]any{"pid": m.node.id(), "version": m.node.Version, "requests": reqs, "idleFor": idle,
 			"idleTimeout": m.node.Idle.String(), "groupSize": m.node.Size, "started": m.started.Format(time.RFC3339),
 			"uptime": time.Since(m.started).Round(time.Second).String()},
 		"dir": tilde(Dir()), "cacheDir": tilde(filepath.Join(browser.StateDir(), "cache")),
@@ -271,4 +320,55 @@ func tilde(s string) string {
 		out.WriteString("~")
 		s, ls = s[i+len(home):], ls[i+len(home):]
 	}
+}
+
+// liveNode reports whether pid is a node of this group with a fresh heartbeat. Only such a pid may be
+// acted on, so the portal cannot be used to kill an arbitrary process.
+func liveNode(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	fi, err := os.Stat(filepath.Join(nodesDir(), fmt.Sprintf("%d.json", pid)))
+	return err == nil && time.Since(fi.ModTime()) < beatStale
+}
+
+// killNode ends a node the way a crash would: the process is killed and its heartbeat dropped. When it is
+// the master itself, it exits a moment after answering. The group then recovers on its own.
+func (m *master) killNode(pid int) (any, error) {
+	if !liveNode(pid) {
+		return nil, fmt.Errorf("pid %d is not a live node of this group", pid)
+	}
+	if pid == m.node.id() {
+		logf("master killed from the portal; a standby should take over")
+		go func() { time.Sleep(300 * time.Millisecond); os.Exit(1) }()
+		return map[string]any{"killed": pid, "wasMaster": true}, nil
+	}
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return nil, err
+	}
+	if err := p.Kill(); err != nil {
+		return nil, fmt.Errorf("could not kill %d: %w", pid, err)
+	}
+	_ = os.Remove(filepath.Join(nodesDir(), fmt.Sprintf("%d.json", pid)))
+	logf("node %d killed from the portal", pid)
+	return map[string]any{"killed": pid, "wasMaster": false}, nil
+}
+
+// promoteNode makes a standby the master: the master records the choice, steps down (back to standing
+// by, so the group stays at three) and the chosen standby takes the lock.
+func (m *master) promoteNode(pid int) (any, error) {
+	if pid == m.node.id() {
+		return nil, errors.New("that node is already the master")
+	}
+	if !liveNode(pid) {
+		return nil, fmt.Errorf("pid %d is not a live standby of this group", pid)
+	}
+	choosePromote(pid)
+	select {
+	case m.node.demoteCh() <- struct{}{}:
+	default:
+	}
+	logf("master asked to step down in favour of node %d", pid)
+	return map[string]any{"promoting": pid}, nil
 }

@@ -28,6 +28,8 @@ img.shot{max-width:100%;border:1px solid var(--line);border-radius:6px;margin-to
 @media (prefers-color-scheme:dark){.js{color:#7ee2a8}.jn_{color:#ffb86b}.jb{color:#c8a2ff}}
 mark{background:#ffe066;color:#000;border-radius:2px;padding:0 1px}mark.cur{background:#ff9f43;outline:1px solid #c05600}
 .more{color:var(--acc);cursor:pointer}
+button.ic{width:26px;height:26px;padding:0;border-radius:50%;line-height:1;font-size:15px;font-weight:700;background:transparent;cursor:pointer;margin-right:4px}
+button.ic.up{color:var(--ok);border-color:var(--ok)}button.ic.x{color:var(--bad);border-color:var(--bad)}button.ic:hover{background:color-mix(in srgb,currentColor 15%,transparent)}
 #cache-wrap{overflow:auto;border:1px solid var(--line);border-radius:6px}#cache-wrap table th{position:sticky;top:0;background:var(--card);z-index:1}
 tr.sel td{background:color-mix(in srgb,var(--acc) 10%,transparent)}
 
@@ -105,14 +107,21 @@ function table(t,head,rows){t.replaceChildren(el('tr',{},head.map(h=>el('th',{},
 let tab='overview',profile='',info=null;
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x===b));['overview','cache','play'].forEach(n=>$('#t-'+n).classList.toggle('hide',n!==tab));if(tab==='cache')loadCache();if(tab==='play')loadTabs()});
 
-async function refresh(){try{info=await api('/api/info')}catch(e){$('#stamp').textContent='disconnected: '+e.message;return}
+async function refresh(){try{info=await api('/api/info')}catch(e){$('#stamp').textContent='reconnecting… ('+e.message.slice(0,60)+')';fastUntil=Math.max(fastUntil,Date.now()+10000);return}
  $('#stamp').textContent='updated '+new Date().toLocaleTimeString();const m=info.master;
  $('#master').replaceChildren(...[['PID',m.pid],['Version',m.version],['Up for',m.uptime],['Requests',m.requests],['Idle for',m.idleFor],['Idle timeout',m.idleTimeout],['Folder',info.dir]].map(([k,v])=>el('div',{},el('span',{},k),el('b',{},String(v)))));
- table($('#nodes'),['PID','Role','Heartbeat'],info.nodes.map(n=>[String(n.pid),el('span',{class:'pill '+(n.role==='master'?'ok':'')},n.role),el('span',{class:n.alive?'ok':'bad'},n.alive?'alive ('+n.ageSec+'s ago)':'silent '+n.ageSec+'s')]));
+ table($('#nodes'),['PID','Role','Heartbeat','Actions'],info.nodes.map(n=>[String(n.pid),el('span',{class:'pill '+(n.role==='master'?'ok':'')},n.role),el('span',{class:n.alive?'ok':'bad'},n.alive?'alive ('+n.ageSec+'s ago)':'silent '+n.ageSec+'s'),el('span',{},n.role==='standby'&&n.alive?el('button',{class:'b ic up',title:'Promote: make this standby the master',onclick:()=>nodeAction('promote',n)},'\u2191'):'',n.alive?el('button',{class:'b ic x',title:n.role==='master'?'Kill the master (a standby takes over)':'Kill this standby (a replacement is started)',onclick:()=>nodeAction('kill',n)},'\u00d7'):'')]));
  table($('#profiles'),['Name','Mode','Where','State',''],info.profiles.map(p=>[p.name,p.mode,p.where,el('span',{class:p.running?'ok':'mut'},p.running?'running':'not running'),p.running?'':el('button',{class:'b',onclick:()=>openProfile(p)},p.mode==='attach'?'Attach':'Start')]));
  table($('#leases'),['Tab','Session','Doing','Since'],info.leases.map(l=>[l.key,l.owner,l.label||'',new Date(l.since).toLocaleTimeString()]));
  const sel=$('#pg-profile'),cur=sel.value||profile;const run=info.profiles.filter(p=>p.running);
  sel.replaceChildren(...run.map(p=>el('option',{value:p.name},p.name)));if(run.some(p=>p.name===cur))sel.value=cur;profile=sel.value}
+let fastUntil=0;
+async function nodeAction(what,n){
+ if(what==='kill'&&!confirm('Kill '+n.role+' process '+n.pid+'?'+(n.role==='master'?' The portal disconnects until a standby takes over (about a second), and a replacement standby is started.':' A replacement is started within a few seconds.')))return;
+ if(what==='promote'&&!confirm('Make process '+n.pid+' the master? The current master steps down and becomes a standby.'))return;
+ fastUntil=Date.now()+30000;
+ try{const r=await api('/api/node/'+what,{pid:n.pid});if(r.error)alert(r.error)}catch(e){/* the master we asked may be the one that just went away */}
+ setTimeout(refresh,400)}
 async function openProfile(p){$('#openres').textContent='Opening '+p.name+'… (an attach shows Edge\'s Allow prompt)';const r=await api('/api/profile/open',{spec:{name:p.name,mode:p.mode}});$('#openres').textContent=r.error?r.error:'Opened '+p.name;refresh()}
 
 let cacheSel='';
@@ -184,5 +193,5 @@ $('#pg-tabs').onclick=loadTabs;$('#pg-profile').onchange=()=>{profile=$('#pg-pro
 $('#pg-run').onclick=async()=>{await runCmd($('#pg-cmd').value,split($('#pg-args').value));loadTabs()};
 $('#pg-args').addEventListener('keydown',e=>{if(e.key==='Enter')$('#pg-run').click()});
 document.querySelectorAll('[data-q]').forEach(b=>b.onclick=()=>runCmd(b.dataset.q,[]));
-refresh();setInterval(()=>{if(tab==='overview')refresh()},5000);
+let ticks=0;refresh();setInterval(()=>{ticks++;if(tab==='overview'&&(Date.now()<fastUntil||ticks%5===0))refresh()},1000);
 </script></body></html>

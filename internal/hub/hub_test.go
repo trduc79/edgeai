@@ -155,3 +155,75 @@ func TestFromOptionsAndRegistry(t *testing.T) {
 		t.Fatalf("registry lost the clone: %+v", got)
 	}
 }
+
+// Promote: the chosen standby, not just any, becomes master; the old master stays in the group as a
+// standby; the portal keeps its port and login code across the change.
+func TestPromoteChosenStandby(t *testing.T) {
+	isolate(t)
+	nodes := []*Node{{ID: 1001, Version: "t", NoSpawn: true}, {ID: 1002, Version: "t", NoSpawn: true}, {ID: 1003, Version: "t", NoSpawn: true}}
+	done := make(chan int, 3)
+	for i, n := range nodes {
+		i, n := i, n
+		go func() { _ = n.Run(); done <- i }()
+	}
+	var master, target *Node
+	waitFor(t, "a master", func() bool {
+		for _, n := range nodes {
+			if n.isMaster.Load() {
+				master = n
+			}
+		}
+		return master != nil && master.cur.Load() != nil
+	})
+	st1, err := Find()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range nodes {
+		if n != master {
+			target = n
+			break
+		}
+	}
+	if _, err := master.cur.Load().promoteNode(master.id()); err == nil {
+		t.Fatal("promoting the master itself was accepted")
+	}
+	if _, err := master.cur.Load().promoteNode(424242); err == nil {
+		t.Fatal("promoting a pid that is not a node was accepted")
+	}
+	if _, err := master.cur.Load().killNode(424242); err == nil {
+		t.Fatal("killing a pid that is not a node was accepted")
+	}
+	if _, err := master.cur.Load().promoteNode(target.id()); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the chosen standby to become master", func() bool { return target.isMaster.Load() && target.cur.Load() != nil })
+	if master.isMaster.Load() {
+		t.Fatal("the old master did not step down")
+	}
+	var st2 *State
+	waitFor(t, "the new master to answer", func() bool {
+		var e error
+		st2, e = Find()
+		return e == nil && st2.Token != st1.Token
+	})
+	if st2.Portal != st1.Portal || st2.PortalCode != st1.PortalCode {
+		t.Errorf("portal address changed across the promotion: %d/%s -> %d/%s", st1.Portal, st1.PortalCode[:6], st2.Portal, st2.PortalCode[:6])
+	}
+	// the old master is still in the group: it ends only with the group, on a clean stop
+	select {
+	case <-done:
+		t.Fatal("a node left although only a promote happened")
+	default:
+	}
+	if err := ClientFor(st2).Stop(); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		select {
+		case <-done:
+		case <-time.After(6 * time.Second):
+			t.Fatal("a node did not leave after the clean stop")
+		}
+	}
+}
