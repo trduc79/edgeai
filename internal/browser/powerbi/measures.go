@@ -6,6 +6,7 @@ package powerbi
 // is in Viewing mode); nothing is changed or saved. DAX read once is cached per model id.
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -35,8 +36,43 @@ type PBIMeasures struct {
 	Warnings      []string `json:"warnings,omitempty"`
 }
 
+// measureEntry is what the cache keeps of one measure; the measure's name is the key (a measure
+// name is unique in a model, and a map is quick to look up and to read in the portal).
+type measureEntry struct {
+	Table string `json:"table"`
+	DAX   string `json:"dax"`
+}
+
+// measureCache is the cached "measures" entry: {"measures": {"NAME": {"table": "", "dax": ""}}}.
 type measureCache struct {
-	Measures []PBIMeasure `json:"measures"`
+	Measures map[string]measureEntry `json:"measures"`
+}
+
+// UnmarshalJSON also reads the older shape, a list of {table, name, dax}, so a cache written
+// before the change is still used (the next write saves it in the new shape).
+func (c *measureCache) UnmarshalJSON(b []byte) error {
+	var raw struct {
+		Measures json.RawMessage `json:"measures"`
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	c.Measures = map[string]measureEntry{}
+	if len(raw.Measures) == 0 || string(raw.Measures) == "null" {
+		return nil
+	}
+	if err := json.Unmarshal(raw.Measures, &c.Measures); err == nil {
+		return nil
+	}
+	var list []PBIMeasure
+	if err := json.Unmarshal(raw.Measures, &list); err != nil {
+		return err
+	}
+	c.Measures = map[string]measureEntry{}
+	for _, x := range list {
+		c.Measures[x.Name] = measureEntry{Table: x.Table, DAX: x.DAX}
+	}
+	return nil
 }
 
 func measureKey(table, name string) string { return table + "\x00" + name }
@@ -198,8 +234,8 @@ func (b *Client) PowerBIMeasures(o PBIOpts, table, name string, withDAX bool) (*
 	if res.ModelID != "" && !o.Refresh {
 		var c measureCache
 		if _, ok := cacheGet("measures", res.ModelID, &c); ok {
-			for _, x := range c.Measures {
-				known[measureKey(x.Table, x.Name)] = x.DAX
+			for name, x := range c.Measures {
+				known[measureKey(x.Table, name)] = x.DAX
 			}
 		}
 	}
@@ -252,11 +288,11 @@ func (b *Client) PowerBIMeasures(o PBIOpts, table, name string, withDAX bool) (*
 			return res, err
 		}
 		if res.ModelID != "" && len(known) > 0 { // keep what was read, merged with what was cached
-			var keep []PBIMeasure
+			keep := map[string]measureEntry{}
 			for _, t := range m.Tables {
 				for _, n := range t.Measures {
 					if v, ok := known[measureKey(t.Name, n)]; ok {
-						keep = append(keep, PBIMeasure{Table: t.Name, Name: n, DAX: v})
+						keep[n] = measureEntry{Table: t.Name, DAX: v}
 					}
 				}
 			}
