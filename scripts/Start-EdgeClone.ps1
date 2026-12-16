@@ -12,7 +12,7 @@
   then stick inside the clone.
 
 .EXAMPLE
-  .\Start-EdgeClone.ps1                       # first run copies "Default", then launches on port 9333
+  .\Start-EdgeClone.ps1                       # reuses an existing clone of "Default" if there is one; only the first run copies, then launches on port 9333
   .\Start-EdgeClone.ps1 -Refresh              # re-copy from your real profile
   .\Start-EdgeClone.ps1 -ProfileName "Profile 1" -Port 9333
 #>
@@ -45,6 +45,24 @@ $edge = $exeCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $edge) { throw "msedge.exe not found for channel '$Channel'." }
 
 $dstProfile = Join-Path $CloneDir $ProfileName
+
+# Prefer an existing clone to a new copy (copying takes minutes): when no
+# -CloneDir was given and the default folder has no clone of this profile, reuse
+# one that already exists under ...\EdgeAIControl (newest first). An explicit
+# -CloneDir is always honoured, and -Refresh still re-copies.
+if (-not $Refresh -and -not $PSBoundParameters.ContainsKey('CloneDir') -and -not (Test-Path $dstProfile)) {
+  $root = Split-Path -Parent $CloneDir
+  $found = Get-ChildItem -Path $root -Directory -ErrorAction SilentlyContinue |
+    Where-Object { (Test-Path (Join-Path $_.FullName 'Local State')) -and (Test-Path (Join-Path $_.FullName $ProfileName)) } |
+    Sort-Object { (Get-Item (Join-Path $_.FullName $ProfileName)).LastWriteTime } -Descending |
+    Select-Object -First 1
+  if ($found) {
+    $CloneDir = $found.FullName
+    $dstProfile = Join-Path $CloneDir $ProfileName
+    Write-Host "Reusing existing clone of '$ProfileName': $CloneDir (pass -Refresh to re-copy)" -ForegroundColor Cyan
+  }
+}
+
 if ($Refresh -or -not (Test-Path $dstProfile)) {
   # Refuse to copy over a clone that is currently running.
   $running = Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" |
