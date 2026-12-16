@@ -400,7 +400,24 @@ func tools(run cmds.Runner, allowEval bool) []tool {
 				r.Args = append(r.Args, a.str("name"))
 				r.Table, r.Refresh, r.JSON = a.str("table"), a.boolean("refresh"), a.boolean("json")
 			})},
-		tool{"powerbi_cache", "Power BI on the web: list what powerbi_model and powerbi_fields have cached (semantic models by model id, report field mappings by report id, with when they were read), or clear entries. " +
+		tool{"powerbi_refresh", "Power BI on the web: refresh the DATA of the semantic model behind the open report (the Refresh > Data item of the model's Model view; never Schema, never Schema and data). " +
+			"This changes the model's data and loads its source: call it first WITHOUT confirm (only checks that Data is available, starts nothing), show that to the user, and only call again with confirm=true after they agree. " +
+			"Afterwards follow the run with powerbi_refresh_history. SLOW: runs as a background job; on NOT FINISHED YET call powerbi_job with the job id.",
+			schema(map[string]any{"confirm": desc(pBool, "true = really refresh the data. Omit or false = check only"), "json": desc(pBool, "Structured JSON instead of text"), "tab": pTab}),
+			pbi("refresh", func(a args, r *cmds.Request) { r.Yes, r.JSON = a.boolean("confirm"), a.boolean("json") })},
+		tool{"powerbi_refresh_schedule", "Power BI on the web: read the refresh schedule of the semantic model behind the open report (Refresh > Schedule refresh: frequency, time zone, times, notifications). Read-only; nothing is changed. " +
+			"SLOW: runs as a background job; on NOT FINISHED YET call powerbi_job with the job id.",
+			schema(map[string]any{"json": desc(pBool, "Structured JSON instead of text"), "tab": pTab}),
+			pbi("refresh", func(a args, r *cmds.Request) { r.Args = append(r.Args, "schedule"); r.JSON = a.boolean("json") })},
+		tool{"powerbi_refresh_history", "Power BI on the web: the refresh history of the semantic model behind the open report (Refresh > Refresh history), newest first: type, start, end, status, message and the refresh's id (UUID, from its details). " +
+			"Details of finished refreshes are cached per model by refresh id, so only new or running refreshes are opened again; refresh=true reads all again. Read-only. " +
+			"SLOW when not cached: runs as a background job; on NOT FINISHED YET call powerbi_job with the job id.",
+			schema(map[string]any{"limit": desc(pNum, "How many refreshes, newest first (default 10)"), "refresh": desc(pBool, "Open the details again even for refreshes in the cache"), "json": desc(pBool, "Structured JSON instead of text"), "tab": pTab}),
+			pbi("refresh", func(a args, r *cmds.Request) {
+				r.Args = append(r.Args, "history")
+				r.Limit, r.Refresh, r.JSON = int(a.num("limit", 0)), a.boolean("refresh"), a.boolean("json")
+			})},
+		tool{"powerbi_cache","Power BI on the web: list what powerbi_model and powerbi_fields have cached (semantic models by model id, report field mappings by report id, with when they were read), or clear entries. " +
 			"A cached model or field mapping is returned at once, with no browser steps; pass refresh to read again.",
 			schema(map[string]any{"clear": desc(pStr, "Omit to list. \"all\", or a model or report id, or part of a file name, to remove those entries")}),
 			pbi("cache", func(a args, r *cmds.Request) {
@@ -635,7 +652,8 @@ var Version = "dev"
 func Log(format string, a ...any) { fmt.Fprintf(os.Stderr, format+"\n", a...) }
 
 // longTools are the tools that run as background jobs (see jobs.go).
-var longTools = map[string]bool{"powerbi_model": true, "powerbi_fields": true, "powerbi_measures": true, "powerbi_measure": true}
+var longTools = map[string]bool{"powerbi_model": true, "powerbi_fields": true, "powerbi_measures": true, "powerbi_measure": true,
+	"powerbi_refresh": true, "powerbi_refresh_schedule": true, "powerbi_refresh_history": true}
 
 // runLong starts (or, for powerbi_job, finds) a job and waits for it for one
 // jobWait; past that it answers "not finished yet, call powerbi_job".

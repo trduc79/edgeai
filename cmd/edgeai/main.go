@@ -158,6 +158,13 @@ Power BI on the web (app.powerbi.com; reads, and changes slicers: view state onl
                               output also names the tables that hold only measures. --json
   powerbi measure <name> [--table X]
                               the DAX of the measure(s) with that name (exact match first, else contains)
+  powerbi refresh             check that the model's Refresh > Data is available; starts nothing. With
+                              --yes it clicks Data (only Data: never Schema, never Schema and data)
+  powerbi refresh schedule    the model's refresh schedule (Refresh > Schedule refresh), read-only
+  powerbi refresh history     past refreshes, newest first: type, start, end, status, message and the
+                              refresh id (UUID). --limit N (default 10), --all. Details of finished
+                              refreshes are cached per model by id, so later reads open only new or
+                              running ones; --refresh opens them all again. --json
   powerbi model               the semantic model behind the report: tables with their columns, measures
                               and hierarchies, and the relationships (which column of which table links
                               to which, cardinality, filter direction, active). It clicks "View semantic

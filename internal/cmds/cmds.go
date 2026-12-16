@@ -418,6 +418,32 @@ func runPowerBI(b *browser.Browser, r Request) (any, error) {
 			return m, err
 		}
 		return m.Transcript(), nil
+	case "refresh": // refresh [schedule|history]: refresh the model's Data (--yes), read its schedule or its history
+		switch strings.ToLower(strings.TrimSpace(rest)) {
+		case "", "data", "now":
+			x, err := pc.PowerBIRefresh(o, r.Yes)
+			if err != nil || r.JSON {
+				return x, err
+			}
+			return x.Transcript(), nil
+		case "schedule":
+			x, err := pc.PowerBIRefreshSchedule(o)
+			if err != nil || r.JSON {
+				return x, err
+			}
+			return x.Transcript(), nil
+		case "history":
+			limit := r.Limit
+			if r.All {
+				limit = 200
+			}
+			x, err := pc.PowerBIRefreshHistory(o, limit)
+			if err != nil || r.JSON {
+				return x, err
+			}
+			return x.Transcript(), nil
+		}
+		return nil, errors.New("powerbi refresh: usage `powerbi refresh [--yes]` (Data only; without --yes it only checks), `powerbi refresh schedule`, `powerbi refresh history [--limit N|--all] [--refresh]`")
 	case "fields":
 		f, err := pc.PowerBIFields(o, rest)
 		if err != nil || r.JSON {
@@ -462,5 +488,5 @@ func runPowerBI(b *browser.Browser, r Request) (any, error) {
 		}
 		return s.Transcript(), nil
 	}
-	return nil, fmt.Errorf("powerbi: unknown subcommand %q (status, bookmarks, open, pages, read, fields, model, measures, measure, cache, slicers, slicer, drill)", sub)
+	return nil, fmt.Errorf("powerbi: unknown subcommand %q (status, bookmarks, open, pages, read, fields, model, measures, measure, refresh, cache, slicers, slicer, drill)", sub)
 }
