@@ -164,10 +164,14 @@ func tools(run cmds.Runner, allowEval bool) []tool {
 			do(func(a args) cmds.Request {
 				return cmds.Request{Cmd: "click", Args: []string{a.str("target")}, Force: a.boolean("force")}
 			})},
-		{"edge_type", "Type into an input (replaces content unless append=true). Reports the field's resulting value (passwords masked).",
-			schema(map[string]any{"target": pTarget, "text": pStr, "submit": desc(pBool, "Press Enter afterwards"), "append": pBool, "tab": pTab}, "target", "text"),
+		{"edge_type", "Type into an input (replaces content unless append=true). Omit target to type into the element that has focus; that fails, naming the element, if it is not a text field. Reports the field's resulting value (passwords masked).",
+			schema(map[string]any{"target": desc(pTarget, "Optional: omit to type into the focused element"), "text": pStr, "submit": desc(pBool, "Press Enter afterwards"), "append": pBool, "tab": pTab}, "text"),
 			do(func(a args) cmds.Request {
-				return cmds.Request{Cmd: "type", Args: []string{a.str("target"), a.str("text")}, Submit: a.boolean("submit"), Append: a.boolean("append")}
+				args := []string{a.str("text")}
+				if t := a.str("target"); t != "" {
+					args = []string{t, a.str("text")}
+				}
+				return cmds.Request{Cmd: "type", Args: args, Submit: a.boolean("submit"), Append: a.boolean("append")}
 			})},
 		{"edge_press", `Press a key or chord, e.g. "Enter", "Escape", "Control+A".`, schema(map[string]any{"key": pStr, "tab": pTab}, "key"), simple("press", "key")},
 		{"edge_scroll", "Scroll by dy pixels (negative = up).", schema(map[string]any{"dy": pNum, "tab": pTab}),

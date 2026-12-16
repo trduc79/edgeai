@@ -186,7 +186,7 @@ async function readCache(e){cacheSel=e.file;showPreview(true);$('#cache-title').
 async function purge(f){if(!confirm(f==='all'?'Purge the whole Power BI cache? The next model/fields read takes minutes.':'Purge '+f+'?'))return;const r=await api('/api/cache/purge',{file:f});if(r.error)alert(r.error);if(f===cacheSel||f==='all'){cacheSel='';showPreview(false)}loadCache()}
 $('#cache-reload').onclick=loadCache;$('#cache-all').onclick=()=>purge('all');$('#cache-purge').onclick=()=>purge(cacheSel);$('#cache-close').onclick=()=>{cacheSel='';showPreview(false);loadCache()};
 
-const cmds={tabs:'list tabs',select:'<tab> make it the default',open:'[url] new tab',close:'[tab]',goto:'<url>',back:'',snapshot:'[limit] headings and interactive elements',text:'visible text',query:'<css> [attr...]',click:'<ref | text=… | css>',type:'<target> <text>',press:'<key> e.g. Enter',scroll:'[dy]',wait:'<target> [ms]',dialog:'accept|dismiss [text]',screenshot:'',status:'',bookmarks:'[query]',teams:'[chats|read|search …]',mail:'[folders|list|read …]',powerbi:'[pages|read|slicers|bookmarks …]'};
+const cmds={tabs:'list tabs',select:'<tab> make it the default',open:'[url] new tab',close:'[tab]',goto:'<url>',back:'',snapshot:'[limit] headings and interactive elements',text:'visible text',query:'<css> [attr...]',click:'<ref | text=… | css>',type:'[target] <text>  (one argument = the focused element)',press:'<key> e.g. Enter',scroll:'[dy]',wait:'<target> [ms]',dialog:'accept|dismiss [text]',screenshot:'',status:'',bookmarks:'[query]',teams:'[chats|read|search …]',mail:'[folders|list|read …]',powerbi:'[pages|read|slicers|bookmarks …]'};
 // searchable command picker: type to narrow the (alphabetical) list, arrows and Enter to choose
 const cmdNames=Object.keys(cmds).sort((a,b)=>a.localeCompare(b)),cmdIn=$('#pg-cmd'),dd=$('#pg-dd');let ddHi=0,ddList=[],ddOpen=false,curCmd='tabs';
 const ddFilter=typed=>{const q=typed?cmdIn.value.trim().toLowerCase():'';return cmdNames.filter(n=>n.includes(q))};
@@ -209,7 +209,7 @@ cmdIn.addEventListener('keydown',e=>{
 setCmd('tabs');
 function split(s){const out=[];const re=/"([^"]*)"|(\S+)/g;let m;while(m=re.exec(s))out.push(m[1]!==undefined?m[1]:m[2]);return out}
 async function runCmd(cmd,args,extra={}){const t0=performance.now();$('#pg-out').textContent='Running '+cmd+'…';
- const req={cmd,args,tab:$('#pg-tab').value.trim(),limit:parseInt($('#pg-limit').value)||0,json:$('#pg-json').checked,yes:$('#pg-yes').checked,force:$('#pg-force').checked,...extra};
+ const req={cmd,args,tab:effTab(),limit:parseInt($('#pg-limit').value)||0,json:$('#pg-json').checked,yes:$('#pg-yes').checked,force:$('#pg-force').checked,...extra};
  let r;try{r=await api('/api/run',{profile:$('#pg-profile').value,req})}catch(e){$('#pg-out').textContent=e.message;return}
  $('#pg-time').textContent='· '+Math.round(performance.now()-t0)+' ms';
  if(r.error){$('#pg-out').textContent='Error: '+r.error;return}
@@ -217,16 +217,16 @@ async function runCmd(cmd,args,extra={}){const t0=performance.now();$('#pg-out')
  let v=r.result;if(typeof v==='string'){$('#pg-out').textContent=v}else $('#pg-out').textContent=JSON.stringify(v,null,2);return v}
 async function loadTabs(){if(!$('#pg-profile').value){table($('#pg-tablist'),['Start a profile on the Overview tab first'],[]);return}
  const r=await api('/api/run',{profile:$('#pg-profile').value,req:{cmd:'tabs'}});if(r.error){table($('#pg-tablist'),['Error'],[[r.error]]);return}
- const list=Array.isArray(r.result)?r.result:(r.result&&r.result.tabs)||[];
+ const list=Array.isArray(r.result)?r.result:(r.result&&r.result.tabs)||[];const sl=list.find(t=>t.selected);selTab=sl?(sl.id||''):'';
  table($('#pg-tablist'),['#','Title','',''],list.map(t=>el('tr',{class:t.selected?'sel':''},el('td',{},String(t.index)),el('td',{},(t.title||'(no title)')+' ',el('span',{class:'mut'},(t.url||'').slice(0,70)),t.busy?el('span',{class:'pill warn'},' busy: '+t.busy):''),
-  el('td',{},el('button',{class:'b',onclick:async()=>{await runCmd('select',[String(t.index)]);loadTabs()}},'Select')),el('td',{},el('button',{class:'b',onclick:()=>{$('#pg-tab').value=t.index}},'Target')))))}
+  el('td',{},el('button',{class:'b',onclick:async()=>{await runCmd('select',[String(t.index)]);loadTabs()}},'Select')),el('td',{},el('button',{class:'b',onclick:()=>{$('#pg-tab').value=t.id||t.index;$('#sc-info').textContent=''}},'Target')))))}
 $('#pg-tabs').onclick=loadTabs;$('#pg-profile').onchange=()=>{profile=$('#pg-profile').value;loadTabs()};
 $('#pg-run').onclick=async()=>{setCmd(resolveCmd());await runCmd(curCmd,split($('#pg-args').value));loadTabs()};
 $('#pg-args').addEventListener('keydown',e=>{if(e.key==='Enter')$('#pg-run').click()});
 document.querySelectorAll('[data-q]').forEach(b=>b.onclick=()=>runCmd(b.dataset.q,[]));
 function toggleFs(){const b=$('#sc-box');if(document.fullscreenElement)document.exitFullscreen();else if(b.requestFullscreen)b.requestFullscreen().catch(()=>{})}
 let ctl=false,sendQ=Promise.resolve(),lastWheel=0,wheelAcc=0;
-function sendInput(input){sendQ=sendQ.then(()=>api('/api/input',{profile:$('#pg-profile').value,tab:$('#pg-tab').value.trim(),input})).then(r=>{if(r&&r.error)$('#sc-info').textContent='· '+String(r.error).slice(0,140)}).catch(e=>{$('#sc-info').textContent='· '+e.message.slice(0,140)});setTimeout(frame,200);setTimeout(frame,700)}
+function sendInput(input){sendQ=sendQ.then(()=>api('/api/input',{profile:$('#pg-profile').value,tab:effTab(),input})).then(r=>{if(r&&r.error)$('#sc-info').textContent='· '+String(r.error).slice(0,140)}).catch(e=>{$('#sc-info').textContent='· '+e.message.slice(0,140)});setTimeout(frame,200);setTimeout(frame,700)}
 // where a pointer event landed on the picture, as fractions of it (the image is letterboxed inside the box)
 function imgPos(e){const img=$('#pg-img');if(img.classList.contains('hide')||!img.naturalWidth)return null;const r=img.getBoundingClientRect();
  const sc=Math.min(r.width/img.naturalWidth,r.height/img.naturalHeight),w=img.naturalWidth*sc,h=img.naturalHeight*sc,l=r.left+(r.width-w)/2,t=r.top+(r.height-h)/2;
@@ -245,11 +245,14 @@ $('#sc-box').addEventListener('keydown',e=>{if(!ctl||['Shift','Control','Alt','M
  let k=e.key;if(k===' ')k='Space';if(k.length===1&&!e.ctrlKey&&!e.altKey&&!e.metaKey){sendInput({kind:'key',key:e.key});return}
  const m=[e.ctrlKey&&'Control',e.altKey&&'Alt',e.metaKey&&'Meta',e.shiftKey&&k.length>1&&'Shift'].filter(Boolean);sendInput({kind:'key',key:m.concat(k).join('+')})});
 function showFrame(src){const img=$('#pg-img');img.src=src;img.classList.remove('hide');$('#sc-ph').classList.add('hide')}
+// The tab everything acts on: the box if filled, else the tab that was selected when the list was last loaded.
+// It is kept by id (an index shifts when tabs open or close), so a click never silently lands on another tab.
+let selTab='';const effTab=()=>$('#pg-tab').value.trim()||selTab;
 let live=false,liveTimer=null,inflight=false,lastBlob=null,frames=0,t0=0;
 function setLive(on){live=on;$('#sc-dot').classList.toggle('on',on);$('#sc-live-t').textContent=on?'Stop live':'Start live';clearInterval(liveTimer);
- if(on){frames=0;t0=Date.now();liveTimer=setInterval(frame,1000/parseInt($('#sc-fps').value));frame()}else $('#sc-info').textContent=''}
+ if(on){frames=0;t0=Date.now();liveTimer=setInterval(frame,1000/parseInt($('#sc-fps').value));(loadTabs()||Promise.resolve()).finally(frame)}else $('#sc-info').textContent=''}
 async function frame(){if(!live||inflight||tab!=='play'||document.hidden)return;if(!$('#pg-profile').value){setLive(false);return}
- inflight=true;try{const p=new URLSearchParams({profile:$('#pg-profile').value,tab:$('#pg-tab').value.trim(),q:$('#sc-q').value,w:$('#sc-w').value});
+ inflight=true;try{const p=new URLSearchParams({profile:$('#pg-profile').value,tab:effTab(),q:$('#sc-q').value,w:$('#sc-w').value});
   const r=await fetch('/api/screen?'+p);if(!r.ok)throw new Error((await r.text()).trim());const b=await r.blob();
   if(!live)return;const u=URL.createObjectURL(b);showFrame(u);if(lastBlob)URL.revokeObjectURL(lastBlob);lastBlob=u;frames++;
   const age=parseInt(r.headers.get('X-Frame-Age-Ms')||'0');$('#sc-info').textContent='· live · '+Math.round(b.size/1024)+' KB/frame · '+(age<1500?'changing':'unchanged for '+Math.round(age/1000)+'s')}

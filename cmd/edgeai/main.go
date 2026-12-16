@@ -56,7 +56,7 @@ Commands:
                               (--limit N elements, default 50; --chars N text per element, default 300)
   click <target>              real mouse click  (target = ref "12" | "text=Next" | CSS selector)
                               refuses if a pop-up covers it and lists the pop-up's buttons (--force to click anyway)
-  type <target> <text>        replace input content   (--submit to press Enter, --append to keep content)
+  type [target] <text>        replace input content; no target = the focused element (--submit to press Enter, --append to keep content)
   press <key>                 e.g. Enter, Escape, Control+A
   scroll [dy]                 wheel scroll (default 600, negative = up)
   wait <target> [ms]          wait for an element

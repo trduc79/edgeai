@@ -216,8 +216,11 @@ func Run(b *browser.Browser, r Request) (any, error) {
 		}
 		return b.Click(r.Tab, arg(r, 0), r.Force)
 	case "type":
-		if err := need(r, 2); err != nil {
+		if err := need(r, 1); err != nil {
 			return nil, err
+		}
+		if len(r.Args) == 1 { // no target: the text goes to the focused element
+			return b.Type(r.Tab, "", r.Args[0], r.Submit, r.Append)
 		}
 		return b.Type(r.Tab, arg(r, 0), strings.Join(r.Args[1:], " "), r.Submit, r.Append)
 	case "press":

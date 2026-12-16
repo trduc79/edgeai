@@ -206,6 +206,34 @@ var focusJS = js(`(target, clear) => {
   return {Focused: document.activeElement === e || e.contains(document.activeElement), Editable: 'value' in e || e.isContentEditable};
 }`)
 
+// activeJS works on the focused element (no target given): 'clear' selects its content so typing replaces it,
+// 'append' puts the caret at the end, 'read' reports its value. Editable is true for text fields, textareas
+// and contenteditable elements that are neither disabled nor read-only; otherwise Tag/Type/Desc say what it is.
+var activeJS = js(`(op) => {
+  let e = document.activeElement;
+  for (let i = 0; i < 10 && e; i++) {
+    if (e.shadowRoot && e.shadowRoot.activeElement) e = e.shadowRoot.activeElement;
+    else if (e.tagName === 'IFRAME') { let d = null; try { d = e.contentDocument; } catch (_) {} if (d && d.activeElement) e = d.activeElement; else break; }
+    else break;
+  }
+  if (!e) return {Found: false, Tag: 'none', Desc: 'nothing'};
+  const tag = e.tagName.toLowerCase();
+  const textTypes = ['text', 'search', 'url', 'tel', 'email', 'password', 'number'];
+  const res = {Found: true, Tag: tag, Type: tag === 'input' ? (e.type || 'text') : '', Desc: descOf(e), Password: e.type === 'password'};
+  res.Editable = (tag === 'textarea') || (tag === 'input' && textTypes.includes(res.Type)) || !!e.isContentEditable;
+  res.Locked = !!(e.disabled || e.readOnly || e.getAttribute('aria-disabled') === 'true' || e.getAttribute('aria-readonly') === 'true');
+  res.Body = (e === document.body || e === document.documentElement);
+  if (op === 'read') { res.Value = 'value' in e ? String(e.value) : (e.innerText || ''); return res; }
+  if (!res.Editable || res.Locked) return res;
+  if (op === 'clear') {
+    if (typeof e.select === 'function' && 'value' in e) e.select();
+    else { const r = document.createRange(); r.selectNodeContents(e); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
+  } else if ('value' in e && typeof e.setSelectionRange === 'function') {
+    try { e.setSelectionRange(e.value.length, e.value.length); } catch (_) {}
+  }
+  return res;
+}`)
+
 var readValueJS = js(`(target) => {
   const {el: e} = findTarget(target);
   if (!e) return {Found: false};

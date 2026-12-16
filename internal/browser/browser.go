@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -81,7 +82,7 @@ func (b *Browser) View(owner string, isolate, hold bool) *Browser {
 	nb := &Browser{core: b.core, Opts: b.Opts, Timeout: b.Timeout, OnDialog: b.OnDialog, selected: b.selected,
 		Owner: owner, Isolate: isolate, Hold: hold}
 	if nb.selected == "" {
-		nb.selected = loadSelected()
+		nb.selected = nb.loadSelected()
 	}
 	return nb
 }
@@ -90,7 +91,7 @@ func (b *Browser) View(owner string, isolate, hold bool) *Browser {
 func (b *Browser) remember(id string) {
 	b.selected = id
 	if b.Owner == "" {
-		saveSelected(id)
+		b.saveSelected(id)
 	}
 }
 
@@ -140,7 +141,7 @@ func (b *Browser) Connect() (*cdp.Conn, error) {
 	c.Subscribe(b.ev.handle)
 	b.conn, b.Endpoint, b.Source = c, ws, src
 	if b.selected == "" {
-		b.selected = loadSelected()
+		b.selected = b.loadSelected()
 	}
 	return c, nil
 }
@@ -276,6 +277,16 @@ func (b *Browser) selectedIn(tabs []Tab) string {
 	for _, t := range tabs {
 		if t.targetID == b.selected && t.Busy == "" {
 			return t.targetID
+		}
+	}
+	if b.Owner == "" { // another process (the CLI) may have chosen a tab since this one last looked
+		if id := b.loadSelected(); id != "" && id != b.selected {
+			for _, t := range tabs {
+				if t.targetID == id && t.Busy == "" {
+					b.selected = id
+					return id
+				}
+			}
 		}
 	}
 	for _, t := range tabs { // the default tab is gone or in use: any tab nobody else is driving
@@ -858,8 +869,12 @@ func (b *Browser) Click(tab, target string, force bool) (*Feedback, error) {
 }
 
 // Type focuses target, replaces its content (unless appendText) and types text,
-// then reads the field back so the agent can verify it.
+// then reads the field back so the agent can verify it. An empty target types into the element that
+// already has focus, and fails (naming what the element is) when that is not a text field.
 func (b *Browser) Type(tab, target, text string, submit, appendText bool) (*Feedback, error) {
+	if target == "" {
+		return b.typeActive(tab, text, submit, appendText)
+	}
 	var warn []string
 	var value *string
 	fb, err := b.observe("type", tab, func(sid, _ string) (string, error) {
@@ -919,6 +934,65 @@ func (b *Browser) Type(tab, target, text string, submit, appendText bool) (*Feed
 	if fb != nil {
 		fb.Value = value
 		fb.Warnings = append(warn, fb.Warnings...)
+	}
+	return fb, err
+}
+
+type activeInfo struct {
+	Found, Editable, Locked, Body, Password bool
+	Tag, Type, Desc, Value                  string
+}
+
+// typeActive types into the focused element.
+func (b *Browser) typeActive(tab, text string, submit, appendText bool) (*Feedback, error) {
+	var value *string
+	fb, err := b.observe("type", tab, func(sid, _ string) (string, error) {
+		op := "clear"
+		if appendText {
+			op = "append"
+		}
+		var a activeInfo
+		if err := b.EvalIn(sid, fmt.Sprintf("(%s)(%q)", activeJS, op), &a); err != nil {
+			return "", err
+		}
+		what := a.Tag
+		if a.Type != "" {
+			what += " type=" + a.Type
+		}
+		switch {
+		case !a.Found || a.Body:
+			return "", errors.New("cannot type: no text field has focus (the active element is " + map[bool]string{true: "<" + a.Tag + ">", false: "none"}[a.Found] + "). Click a text field first, or give a target")
+		case a.Locked:
+			return "", fmt.Errorf("cannot type: the active element is a disabled or read-only field (<%s> %s)", what, a.Desc)
+		case !a.Editable:
+			return "", fmt.Errorf("cannot type: the active element is not a text field, it is <%s> %s", what, a.Desc)
+		}
+		if err := b.CallWatch(sid, "Input.insertText", map[string]any{"text": text}, nil); err != nil {
+			if errors.Is(err, errDialogOpened) {
+				return "typing into " + a.Desc + " opened a dialog", nil
+			}
+			return "", err
+		}
+		var rv activeInfo
+		if b.EvalIn(sid, fmt.Sprintf("(%s)('read')", activeJS), &rv) == nil && rv.Found {
+			v := rv.Value
+			if rv.Password {
+				v = strings.Repeat("•", len([]rune(v)))
+			} else if len([]rune(v)) > 200 {
+				v = string([]rune(v)[:200]) + "…"
+			}
+			value = &v
+		}
+		if submit {
+			if err := b.PressOn(sid, "Enter"); err != nil && !errors.Is(err, errDialogOpened) {
+				return "", err
+			}
+			return "typed into the active element " + a.Desc + " and pressed Enter", nil
+		}
+		return "typed into the active element " + a.Desc, nil
+	})
+	if fb != nil {
+		fb.Value = value
 	}
 	return fb, err
 }
@@ -1047,12 +1121,23 @@ func (b *Browser) Screenshot(tab string, fullPage bool) ([]byte, error) {
 
 // --- selected-tab persistence for the CLI (each CLI call is a new process) ---
 
-func stateFile() string { return filepath.Join(os.TempDir(), "edgeai-selected-tab") }
-func loadSelected() string {
-	b, _ := os.ReadFile(stateFile())
-	return strings.TrimSpace(string(b))
+// stateFile is where the selected tab is kept between calls. It is per browser (its endpoint, user-data-dir
+// and channel): a tab id means nothing in another browser, and one shared file made a call for one profile
+// overwrite the choice of every other, so the next call fell back to the first tab.
+func (b *Browser) stateFile() string {
+	o := b.Opts
+	if o.Endpoint == "" && o.UserDataDir == "" && o.Channel == "" {
+		return filepath.Join(os.TempDir(), "edgeai-selected-tab")
+	}
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(o.Endpoint + "|" + o.UserDataDir + "|" + o.Channel))
+	return filepath.Join(os.TempDir(), fmt.Sprintf("edgeai-selected-tab-%08x", h.Sum32()))
 }
-func saveSelected(id string) { _ = os.WriteFile(stateFile(), []byte(id), 0o600) }
+func (b *Browser) loadSelected() string {
+	d, _ := os.ReadFile(b.stateFile())
+	return strings.TrimSpace(string(d))
+}
+func (b *Browser) saveSelected(id string) { _ = os.WriteFile(b.stateFile(), []byte(id), 0o600) }
 
 // TargetID returns the full CDP target id (ID is its short form).
 func (t Tab) TargetID() string { return t.targetID }
