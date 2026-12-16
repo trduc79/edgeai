@@ -34,6 +34,7 @@ type BookmarkList struct {
 	Matched   int        `json:"matched"`
 	Bookmarks []Bookmark `json:"bookmarks"`
 	More      string     `json:"more,omitempty"`
+	Note      string     `json:"note,omitempty"`
 }
 
 type bmNode struct {
@@ -190,7 +191,7 @@ func (b *Browser) Bookmarks(profile, query string, limit int) (*BookmarkList, er
 	if limit <= 0 {
 		limit = 50
 	}
-	res := &BookmarkList{File: path, Total: len(all), Matched: len(m), Bookmarks: m}
+	res := &BookmarkList{File: path, Total: len(all), Matched: len(m), Bookmarks: m, Note: BookmarksNote(b.Opts, profile, path)}
 	if len(m) > limit {
 		res.Bookmarks = m[:limit]
 		res.More = fmt.Sprintf("%d more; narrow the query or raise --limit", len(m)-limit)
@@ -261,4 +262,18 @@ func PickBookmark(all []Bookmark, which string) (Bookmark, error) {
 		lines = append(lines, fmt.Sprintf("  %d  %s  %s", bm.Index, bm.Title, bm.URL))
 	}
 	return Bookmark{}, fmt.Errorf("%d bookmarks match %q; open one by index:\n%s", len(m), which, strings.Join(lines, "\n"))
+}
+
+// BookmarksNote explains a guess. With an explicit endpoint (--endpoint /
+// EDGE_CDP_ENDPOINT), no --user-data-dir and no --profile, edgeai cannot tell
+// which profile the browser runs, so the bookmarks come from the default Edge
+// profile root's last-used profile, which is not necessarily the one connected
+// to (typically a clone). Returns "" when nothing was guessed.
+func BookmarksNote(o cdp.Options, profile, path string) string {
+	o = o.FromEnv()
+	if profile != "" || o.Endpoint == "" || o.UserDataDir != "" {
+		return ""
+	}
+	return fmt.Sprintf("profile guessed from Edge's default profile root (%s) because you connect through an explicit endpoint; "+
+		"if that is not the profile you use, pass --profile \"<folder>\" (e.g. \"Profile 1\") or --user-data-dir / EDGE_USER_DATA_DIR", filepath.Base(filepath.Dir(path)))
 }

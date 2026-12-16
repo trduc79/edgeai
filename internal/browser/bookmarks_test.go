@@ -104,3 +104,24 @@ func TestBookmarksPathRejectsTraversal(t *testing.T) {
 		}
 	}
 }
+
+func TestBookmarksNote(t *testing.T) {
+	t.Setenv("EDGE_CDP_ENDPOINT", "")
+	t.Setenv("EDGE_USER_DATA_DIR", "")
+	p := filepath.Join("udd", "Profile 7", "Bookmarks")
+	for name, c := range map[string]struct {
+		o       cdp.Options
+		profile string
+		want    bool
+	}{
+		"endpoint, nothing else":  {cdp.Options{Endpoint: "http://127.0.0.1:9334"}, "", true},
+		"profile given":           {cdp.Options{Endpoint: "http://127.0.0.1:9334"}, "Profile 1", false},
+		"user-data-dir given":     {cdp.Options{Endpoint: "http://127.0.0.1:9334", UserDataDir: "x"}, "", false},
+		"no endpoint (discovery)": {cdp.Options{}, "", false},
+	} {
+		got := BookmarksNote(c.o, c.profile, p)
+		if (got != "") != c.want || (c.want && !strings.Contains(got, "Profile 7")) {
+			t.Errorf("%s: note = %q", name, got)
+		}
+	}
+}

@@ -144,7 +144,10 @@ const mailLib = `(() => {
     const at = sname ? label.indexOf(sname) : -1;
     const flags = at >= 0 ? label.slice(0, at) : label.slice(0, 40);
     let col = sender;
-    while (col && col !== o && col.children.length < 3) col = col.parentElement;
+    // The sender line (badge, sender, hover buttons) also has three children;
+    // it is recognisable by the action buttons, so skip it and go on up.
+    const isHeader = e => !!e.querySelector(':scope > * > button, :scope > button');
+    while (col && col !== o && (col.children.length < 3 || isHeader(col))) col = col.parentElement;
     const kids = col && col !== o ? [...col.children] : [];
     const spans = kids[1] ? $$('span', kids[1]) : [];
     const timeEl = spans.filter(s => s.title).pop();

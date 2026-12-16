@@ -59,6 +59,7 @@ type PBIBookmarkList struct {
 	File      string        `json:"file"`
 	Bookmarks []PBIBookmark `json:"bookmarks"`
 	Next      string        `json:"next,omitempty"`
+	Note      string        `json:"note,omitempty"`
 }
 
 func pbiBookmarks(all []browser.Bookmark) []PBIBookmark {
@@ -87,7 +88,7 @@ func (b *Client) PowerBIBookmarks(profile, query string) (*PBIBookmarkList, erro
 		pbi = append(pbi, p.Bookmark)
 	}
 	m := browser.FilterBookmarks(pbi, query)
-	res := &PBIBookmarkList{File: path, Bookmarks: []PBIBookmark{},
+	res := &PBIBookmarkList{File: path, Bookmarks: []PBIBookmark{}, Note: browser.BookmarksNote(b.Opts, profile, path),
 		Next: "open one with `powerbi open <index|text>`, then `powerbi read`"}
 	for _, bm := range m {
 		res.Bookmarks = append(res.Bookmarks, PBIBookmark{bm, PowerBIKind(bm.URL)})
