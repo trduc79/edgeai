@@ -20,7 +20,7 @@ button.b{cursor:pointer}button.b:hover{border-color:var(--acc)}button.p{backgrou
 pre{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:10px;overflow:auto;max-height:480px;margin:0;white-space:pre-wrap;word-break:break-word;font:12px/1.4 ui-monospace,Consolas,monospace}
 img.shot{max-width:100%;border:1px solid var(--line);border-radius:6px;margin-top:8px}
 .mut{color:var(--mut)}.hide{display:none}.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}@media(max-width:900px){.grid2{grid-template-columns:1fr}}
-#tree{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px 10px;overflow:auto;max-height:calc(100vh - 340px);min-height:200px;font:12.5px/1.5 ui-monospace,Consolas,monospace}
+#tree{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px 10px;overflow:auto;font:12.5px/1.5 ui-monospace,Consolas,monospace}
 .jh{white-space:pre-wrap;word-break:break-word}.jh.c{cursor:pointer}.jh.c:hover{background:color-mix(in srgb,var(--acc) 8%,transparent)}
 .jc{margin-left:16px;border-left:1px dashed var(--line);padding-left:8px}.jt{display:inline-block;width:14px;color:var(--mut)}
 .jk{color:var(--acc)}.jx{color:var(--mut)}.jm{color:var(--mut)}
@@ -28,18 +28,43 @@ img.shot{max-width:100%;border:1px solid var(--line);border-radius:6px;margin-to
 @media (prefers-color-scheme:dark){.js{color:#7ee2a8}.jn_{color:#ffb86b}.jb{color:#c8a2ff}}
 mark{background:#ffe066;color:#000;border-radius:2px;padding:0 1px}mark.cur{background:#ff9f43;outline:1px solid #c05600}
 .more{color:var(--acc);cursor:pointer}
-#cache-wrap{max-height:calc(100vh - 240px);min-height:200px;overflow:auto;border:1px solid var(--line);border-radius:6px}.split{display:grid;grid-template-columns:minmax(360px,1fr) minmax(0,1.4fr);gap:16px;align-items:start}@media(max-width:1000px){.split{grid-template-columns:1fr}}#cache-wrap table th{position:sticky;top:0;background:var(--card);z-index:1}
+#cache-wrap{overflow:auto;border:1px solid var(--line);border-radius:6px}#cache-wrap table th{position:sticky;top:0;background:var(--card);z-index:1}
 tr.sel td{background:color-mix(in srgb,var(--acc) 10%,transparent)}
+
+/* one screen: the page itself never scrolls, panes scroll inside */
+html,body{height:100%;overflow:hidden}body{display:flex;flex-direction:column}
+header{flex:none;position:static}
+main{flex:1;min-height:0;max-width:none;margin:0;padding:12px 16px;display:flex;overflow:hidden}
+main>section{flex:1;min-height:0;min-width:0;display:flex}
+.hide{display:none!important}
+.card{margin:0;min-height:0;min-width:0;display:flex;flex-direction:column}
+.cols,.split{flex:1;min-height:0;display:grid;gap:12px;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);grid-template-rows:minmax(0,1fr);align-items:stretch}
+.col{display:flex;flex-direction:column;gap:12px;min-height:0;min-width:0}
+.col>.card.fill{flex:1}
+.scroll{flex:1;min-height:0;overflow:auto}
+.scroll table th{position:sticky;top:0;background:var(--card);z-index:1}
+#cache-wrap{flex:1;min-height:0;max-height:none;overflow:auto}
+#cache-view{flex:1;min-height:0;display:flex;flex-direction:column}
+#tree{flex:1;min-height:0;max-height:none}
+.scroll pre{max-height:none}.scroll td{word-break:break-word;overflow-wrap:anywhere}:root{color-scheme:light dark}
+.row{margin-bottom:8px}
+@media(max-width:900px){html,body{height:auto;overflow:auto}main{display:block;overflow:visible}main>section{display:block}.cols,.split{display:block}.col{display:block}.card{margin-bottom:12px}.scroll,#cache-wrap,#tree{max-height:60vh}}
 </style></head><body>
 <header><h1>edgeai portal</h1>
 <nav><button data-t="overview" class="on">Overview</button><button data-t="cache">Caches</button><button data-t="play">Playground</button></nav>
 <span class="mut" id="stamp" style="margin-left:auto"></span></header>
 <main>
 <section id="t-overview">
- <div class="card"><h2>Orchestrator</h2><div class="kv" id="master"></div></div>
- <div class="card"><h2>Group (processes)</h2><table id="nodes"></table><p class="mut">One master holds the lock; if it dies a standby takes over and a replacement is started.</p></div>
- <div class="card"><h2>Profiles</h2><table id="profiles"></table><div id="openres" class="mut"></div></div>
- <div class="card"><h2>Sessions holding tabs</h2><table id="leases"></table></div>
+ <div class="cols">
+  <div class="col">
+   <div class="card"><h2>Orchestrator</h2><div class="kv" id="master"></div></div>
+   <div class="card fill"><h2>Group (processes)</h2><div class="scroll"><table id="nodes"></table></div><p class="mut" style="margin:8px 0 0">One master holds the lock; if it dies a standby takes over and a replacement is started.</p></div>
+  </div>
+  <div class="col">
+   <div class="card fill"><h2>Profiles</h2><div class="scroll"><table id="profiles"></table></div><div id="openres" class="mut"></div></div>
+   <div class="card fill"><h2>Sessions holding tabs</h2><div class="scroll"><table id="leases"></table></div></div>
+  </div>
+ </div>
 </section>
 <section id="t-cache" class="hide">
  <div class="split">
@@ -56,19 +81,20 @@ tr.sel td{background:color-mix(in srgb,var(--acc) 10%,transparent)}
  </div>
 </section>
 <section id="t-play" class="hide">
- <div class="grid2">
+ <div class="cols">
   <div class="card"><h2>Profile and tabs</h2>
    <div class="row"><select id="pg-profile"></select><button class="b" id="pg-tabs">Refresh tabs</button></div>
-   <table id="pg-tablist"></table></div>
-  <div class="card"><h2>Command</h2>
-   <div class="row"><select id="pg-cmd"></select><input id="pg-args" size="34" placeholder="arguments, e.g. https://example.com"></div>
-   <div class="row"><label>tab <input id="pg-tab" size="6" placeholder="selected"></label><label>limit <input id="pg-limit" size="4"></label>
-    <label><input type="checkbox" id="pg-json"> json</label><label><input type="checkbox" id="pg-yes"> yes (apply changes)</label><label><input type="checkbox" id="pg-force"> force</label></div>
-   <div class="row"><button class="b p" id="pg-run">Run</button><span class="mut" id="pg-hint"></span></div>
-   <div class="row"><b>Quick:</b><button class="b" data-q="tabs">tabs</button><button class="b" data-q="snapshot">snapshot</button><button class="b" data-q="text">text</button><button class="b" data-q="screenshot">screenshot</button><button class="b" data-q="back">back</button></div>
+   <div class="scroll"><table id="pg-tablist"></table></div></div>
+  <div class="col">
+   <div class="card"><h2>Command</h2>
+    <div class="row"><select id="pg-cmd"></select><input id="pg-args" size="34" placeholder="arguments, e.g. https://example.com"></div>
+    <div class="row"><label>tab <input id="pg-tab" size="6" placeholder="selected"></label><label>limit <input id="pg-limit" size="4"></label>
+     <label><input type="checkbox" id="pg-json"> json</label><label><input type="checkbox" id="pg-yes"> yes (apply changes)</label><label><input type="checkbox" id="pg-force"> force</label></div>
+    <div class="row"><button class="b p" id="pg-run">Run</button><span class="mut" id="pg-hint"></span><span style="flex:1"></span><b>Quick:</b><button class="b" data-q="tabs">tabs</button><button class="b" data-q="snapshot">snapshot</button><button class="b" data-q="text">text</button><button class="b" data-q="screenshot">screenshot</button><button class="b" data-q="back">back</button></div>
+   </div>
+   <div class="card fill"><h2>Result <span class="mut" id="pg-time"></span></h2><div class="scroll"><pre id="pg-out">Run a command.</pre><img id="pg-img" class="shot hide" alt="screenshot"></div></div>
   </div>
  </div>
- <div class="card"><h2>Result <span class="mut" id="pg-time"></span></h2><pre id="pg-out">Run a command.</pre><img id="pg-img" class="shot hide" alt="screenshot"></div>
 </section>
 </main>
 <script>
