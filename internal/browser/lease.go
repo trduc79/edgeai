@@ -32,19 +32,35 @@ const (
 	leaseBeat  = 10 * time.Second
 )
 
-// StateDir is where edgeai keeps its state (sessions, leases, caches):
-// EDGEAI_STATE_DIR, else %LOCALAPPDATA%\edgeai.
+// StateDir is the folder every edgeai of the user shares (orchestrator, profiles, leases, caches):
+// EDGEAI_STATE_DIR, else ~/.edgeai.
 func StateDir() string {
 	if d := os.Getenv("EDGEAI_STATE_DIR"); d != "" {
 		return d
 	}
-	if d := os.Getenv("LOCALAPPDATA"); d != "" {
-		return filepath.Join(d, "edgeai")
-	}
-	if d, err := os.UserCacheDir(); err == nil {
-		return filepath.Join(d, "edgeai")
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return filepath.Join(home, ".edgeai")
 	}
 	return filepath.Join(os.TempDir(), "edgeai")
+}
+
+// MigrateLegacyState moves the Power BI cache from the old %LOCALAPPDATA%\edgeai folder to StateDir,
+// once, so reads that took minutes are not lost. Sessions and leases there were transient and are left.
+func MigrateLegacyState() {
+	local := os.Getenv("LOCALAPPDATA")
+	if local == "" || os.Getenv("EDGEAI_STATE_DIR") != "" {
+		return
+	}
+	old, dst := filepath.Join(local, "edgeai", "cache"), filepath.Join(StateDir(), "cache")
+	if _, err := os.Stat(old); err != nil {
+		return
+	}
+	if _, err := os.Stat(dst); err == nil {
+		return
+	}
+	if os.MkdirAll(StateDir(), 0o700) == nil {
+		_ = os.Rename(old, dst)
+	}
 }
 
 func leaseDir() string { return filepath.Join(StateDir(), "leases") }

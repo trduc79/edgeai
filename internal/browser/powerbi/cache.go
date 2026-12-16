@@ -118,6 +118,7 @@ func fmtSaved(t time.Time) string { return t.Local().Format("2006-01-02 15:04") 
 
 // CacheEntry is one cached read, as `powerbi cache` lists it.
 type CacheEntry struct {
+	File    string `json:"file,omitempty"` // file name inside the cache folder
 	Kind    string `json:"kind"` // model | link | fields
 	Key     string `json:"key"`
 	Name    string `json:"name,omitempty"`
@@ -148,7 +149,7 @@ func PowerBICache(clear string) (map[string]any, error) {
 			}
 			continue
 		}
-		list = append(list, CacheEntry{Kind: f.Kind, Key: f.Key, Name: f.Name, SavedAt: fmtSaved(f.SavedAt), Bytes: int64(len(b))})
+		list = append(list, CacheEntry{File: filepath.Base(p), Kind: f.Kind, Key: f.Key, Name: f.Name, SavedAt: fmtSaved(f.SavedAt), Bytes: int64(len(b))})
 	}
 	res := map[string]any{"dir": dir}
 	if clear != "" {
@@ -164,3 +165,29 @@ func PowerBICache(clear string) (map[string]any, error) {
 	return res, nil
 }
 
+// cacheFileIn resolves a cache file name (as listed in CacheEntry.File) to a path inside the cache
+// folder only: a name with a folder part or a wrong extension is refused.
+func cacheFileIn(name string) (string, error) {
+	if name == "" || name != filepath.Base(name) || !strings.HasSuffix(name, ".json") || strings.ContainsAny(name, `/\`) {
+		return "", fmt.Errorf("bad cache file name %q", name)
+	}
+	return filepath.Join(cacheDir(), name), nil
+}
+
+// CacheRead returns the content of one cache entry, as saved.
+func CacheRead(name string) ([]byte, error) {
+	p, err := cacheFileIn(name)
+	if err != nil {
+		return nil, err
+	}
+	return os.ReadFile(p)
+}
+
+// CachePurge removes one cache entry by file name.
+func CachePurge(name string) error {
+	p, err := cacheFileIn(name)
+	if err != nil {
+		return err
+	}
+	return os.Remove(p)
+}

@@ -23,7 +23,7 @@ Everything below works from the CLI (`edgeai <command>`) and, where an MCP tool 
 | **Microsoft Teams** (personal and work) | Open Teams; list chats and channels; read a chat, channel or whole thread; search; scan recent chats for text | `teams` `teams open` `teams chats` `teams read` `teams search` `teams find` | `teams_chats` `teams_read` `teams_search` `teams_find` | No, read-only | *Microsoft Teams* |
 | **Outlook mail** (work and personal) | Open Outlook; list folders and messages; read a message with its conversation; search; mark read/unread; flag/unflag; create a folder; move a message | `mail` `mail open` `mail folders` `mail list` `mail read` `mail search` `mail markread` `mail markunread` `mail flag` `mail unflag` `mail mkfolder` `mail move` | `mail_folders` `mail_list` `mail_read` `mail_search` `mail_mark` `mail_flag` `mail_create_folder` `mail_move` | Marking, flagging, creating a folder and moving only act with `--yes` (MCP: `confirm`); otherwise they preview. Never sends, deletes or renames | *Outlook mail* |
 | **Power BI** | Find and open bookmarked reports; list reports and pages; read a page; list slicers and change them; drill up and down; show the fields behind each visual | `powerbi` `powerbi bookmarks` `powerbi open` `powerbi pages` `powerbi read` `powerbi slicers` `powerbi slicer` `powerbi drill` `powerbi fields` | `powerbi_bookmarks` `powerbi_open` `powerbi_pages` `powerbi_read` `powerbi_slicers` `powerbi_slicer` `powerbi_drill` `powerbi_fields` | Slicers and drilling change the view only, never the saved report. No exports, no saving, no settings | *Power BI* (table below) |
-| **Session and monitor** | One "Allow" prompt per session; keep it attached across restarts; watch it from an Edge extension | `serve` `stop` `session` `mcp` | n/a | No | *One "Allow" per session*, *Monitor from an Edge extension* |
+| **Session and monitor** | One "Allow" prompt per session; keep it attached across restarts; watch it from an Edge extension | `serve` `stop` `session` `portal` `profiles` `profile-open` `mcp` | `edge_profiles` `edge_open_profile` | No | *One "Allow" per session*, *Monitor from an Edge extension* |
 
 ### Power BI at a glance
 
@@ -135,29 +135,61 @@ bin\edgeai.exe status
 
 Diagnostics: `.\scripts\Test-EdgeDebug.ps1` checks the policy, the Edge version and both modes.
 
-## One "Allow" per session: `edgeai serve`
-In ATTACH mode Edge asks you to **Allow** every new debugging connection, and each CLI command is a new connection. A session keeps **one** connection open and runs every later command through it:
+## One orchestrator for every edgeai: `~/.edgeai`
+Every `edgeai` of a user (CLI, MCP servers for several AI clients, the extension host) shares the folder `~/.edgeai` and talks to **one orchestrator** that owns the connections to Edge. In ATTACH mode Edge asks you to **Allow** every new debugging connection; the orchestrator makes one and everything else goes through it.
 
-```powershell
-edgeai serve                 # connects once (click Allow if Edge asks), then runs in the background
-edgeai tabs                  # these all go through the session: no further prompts
-edgeai goto https://example.com
-edgeai session               # is it running? how many requests? idle for how long?
-edgeai stop                  # end it (Edge and your tabs stay open)
+```
+~/.edgeai/orchestrator.lock   held by the master (OS file lock: released by the OS if it dies)
+~/.edgeai/orchestrator.json   the master's port and token (0600)
+~/.edgeai/profiles.json       profiles attached or cloned before
+~/.edgeai/nodes/              heartbeat of each of the 3 processes
+~/.edgeai/orchestrator.log    log of the group
 ```
 
-- **Applies everywhere:** every command, including `edgeai mcp`, uses a running session automatically. `--no-session` bypasses it.
-- **Stops by itself** after 30 minutes without commands (`serve --idle 2h`, or `--idle 0` for never). `edgeai serve --foreground` runs it in the console instead.
-- **Separate sessions** for your real profile, a clone folder and an explicit endpoint, so they can run side by side.
-- **Dialogs survive between commands:** an alert opened by `click` stays open, and a later `edgeai dialog accept` answers it. Without a session, the CLI has to dismiss dialogs within the same command.
-- **Measured:** without a session, 3 commands made 3 browser connections. With a session, `serve` made 1, and 12 more commands plus an MCP session made 0 more.
+**Three processes, one master.** The orchestrator is a group of three `edgeai` processes. One holds the lock and is the master; the other two stand by. If the master is killed or dies in any way but a clean stop, a standby takes the lock within about a second and becomes master, reconnects the clones the old master had open, and starts a replacement so there are three again. (Your own Edge, in attach mode, is not re-attached by itself: that would pop an Allow prompt nobody asked for; the next request that needs it does.) `edgeai stop` and the idle timeout are clean stops: the group leaves a marker and all three end.
+
+**What happens when an edgeai starts.** It reads `orchestrator.json`; if the master answers it hands the work over. If nobody answers and no group is alive, it starts the group. It then needs a profile to drive:
+
+| Situation | What edgeai does |
+|---|---|
+| A profile is already running in the orchestrator (the only one) | Uses it |
+| Named profile (`--use OR`, `EDGEAI_PROFILE`, `edge_open_profile name=OR`) was cloned before | Starts its Edge if it is not running, then uses it. Never copies again |
+| `--user-data-dir`, `--endpoint`, `--channel` or the `EDGE_*` variables | Opens that clone folder, endpoint or channel in the orchestrator |
+| Nothing selected and nothing running | Answers **NO PROFILE SELECTED** with the choices: attach (your own Edge, needs the `edge://inspect` tick and one Allow) or clone one of your Edge profiles (first copy takes minutes, you sign in once; it only copies after `--yes` / `confirm=true`) |
+
+```powershell
+edgeai serve                          # start the group now (also: edgeai serve --endpoint http://127.0.0.1:9334)
+edgeai profiles                       # running profiles, known clones, your Edge profiles you could clone
+edgeai profile-open OR                # start/reuse a clone made before
+edgeai profile-open attach            # your own Edge (one Allow prompt)
+edgeai profile-open clone --profile "Profile 1" --text OR --yes   # copy it once, start it
+edgeai tabs                           # these all go through the orchestrator
+edgeai session                        # master pid, nodes alive, profiles, requests
+edgeai stop                           # clean stop of all three (Edge and your tabs stay open)
+```
+
+MCP tools: `edge_profiles`, `edge_open_profile`. Each MCP session remembers its profile; if the master is replaced it finds the new one and carries on.
+
+- **Applies everywhere:** every command, including `edgeai mcp`, uses the orchestrator automatically. `--no-session` bypasses it and connects directly.
+- **Stops by itself** after 30 minutes without requests (`serve --idle 2h`, or `--idle 0` for never). `edgeai serve --foreground` runs one process of the group in the console. `--nodes N` changes the group size (default 3).
+- **Several profiles at once:** the orchestrator can hold your own Edge and several clones side by side; a request goes to the profile its edgeai selected.
+- **Dialogs survive between commands:** an alert opened by `click` stays open, and a later `edgeai dialog accept` answers it.
+- **Moved:** state, leases and the Power BI cache now live in `~/.edgeai` (`EDGEAI_STATE_DIR` overrides). An existing cache in `%LOCALAPPDATA%\edgeai\cache` is moved there once. Clones from `Start-EdgeClone.ps1` (`%LOCALAPPDATA%\EdgeAIControl\*`) are found automatically; clones edgeai makes itself go to `~/.edgeai/clones`.
 
 **Security:**
-- The session listens on **127.0.0.1 only**, on a random port.
-- Every request needs a random 256-bit token, stored in `%LOCALAPPDATA%\edgeai\session-*.json` in your own profile.
+- The master listens on **127.0.0.1 only**, on a random port.
+- Every request needs a random 256-bit token, stored in `~/.edgeai/orchestrator.json` in your own profile.
 - Requests from web pages are refused: an `Origin` header or a foreign `Host` header gets a 403, which blocks CSRF and DNS rebinding.
 - Like the debug port itself, it gives control of Edge to programs **running as you**. Stop it when you're done, and untick remote debugging in `edge://inspect`.
-- Logs are in `%LOCALAPPDATA%\edgeai\session-*.log`.
+
+### Web portal: `edgeai portal`
+A page served by the master (loopback, its own port) that opens in your default browser:
+
+- **Overview:** the master (pid, version, uptime, requests, idle), the three processes with their heartbeat and role, profiles (running, cloned before, attach) with a Start/Attach button, and which session holds which tab.
+- **Caches:** the Power BI cache (`~/.edgeai/cache/powerbi`): kind, name, key, saved, size. **Read** shows an entry, **Purge** removes one, **Purge all** empties it (both ask first).
+- **Playground:** pick a running profile, see its tabs (with who holds a busy one), Select or target a tab, and run `tabs`, `open`, `goto`, `snapshot`, `text`, `query`, `click`, `type`, `press`, `scroll`, `wait`, `dialog`, `screenshot`, `status`, `bookmarks`, and the `teams`, `mail` and `powerbi` commands. The result (or the screenshot) shows below. The playground acts like the CLI: it respects other sessions' tab leases and takes none. `eval` is not available there; mail changes still need the `yes` box.
+
+`edgeai portal --no-open` only prints the link. The link carries a login code that is swapped for an HttpOnly, SameSite=Strict cookie, so keep it to yourself like the orchestrator token. The portal refuses foreign `Host` headers and any change (POST) that does not come from its own page.
 
 ### Keep the session attached across restarts
 `scripts\Start-EdgeAISession.ps1` keeps a session (`serve --idle 0`) attached and reconnects after a reboot or an Edge restart. Every minute it checks the session *through the session*, so a check never opens a new connection. Log: `%LOCALAPPDATA%\edgeai\keepalive.log`.
@@ -484,7 +516,7 @@ internal/browser/    core driver: tabs, snapshot/refs, input, screenshots, feedb
                      drill.go (drill up/down) (lib.go = in-page JS)
                      each app package wraps *browser.Browser in a Client: outlook.New(b)
 internal/cmds/       command layer shared by CLI, MCP and the session
-internal/daemon/     edgeai serve: local session server, client, background start (+ tests)
+internal/hub/        orchestrator group (3 processes, lock, failover), profiles and clones, client (+ tests)
 internal/mcp/        MCP JSON-RPC stdio server (+ tests)
 internal/nativemsg/  native-messaging stdio framing (for the Edge extension)
 extension/           unpacked Edge extension: monitor the session, run basic commands

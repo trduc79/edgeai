@@ -1,6 +1,6 @@
 //go:build !windows
 
-package daemon
+package hub
 
 import (
 	"os"
@@ -14,3 +14,5 @@ func startDetached(cmd *exec.Cmd, log *os.File) error {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	return cmd.Start()
 }
+
+func quiet(cmd *exec.Cmd) {}

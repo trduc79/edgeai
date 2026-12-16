@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>edgeai portal</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--bg:#f6f7f9;--fg:#1c2330;--mut:#667085;--card:#fff;--line:#dfe3ea;--acc:#0b5fff;--ok:#117a3d;--bad:#b42318;--warn:#b54708}
+@media (prefers-color-scheme:dark){:root{--bg:#12161d;--fg:#e6e9ef;--mut:#98a2b3;--card:#1a2029;--line:#2b3340;--acc:#6ea0ff;--ok:#4cc58a;--bad:#ff8a80;--warn:#f5b254}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,Segoe UI,sans-serif}
+header{display:flex;gap:16px;align-items:center;padding:10px 20px;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:2}
+header h1{font-size:16px;margin:0}nav{display:flex;gap:4px}nav button{border:0;background:none;color:var(--mut);padding:6px 12px;border-radius:6px;cursor:pointer;font:inherit}
+nav button.on{background:var(--bg);color:var(--fg);font-weight:600}
+main{max-width:1200px;margin:0 auto;padding:20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:16px}
+h2{font-size:14px;margin:0 0 10px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
+table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--mut);font-weight:600;font-size:12px}
+.kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}.kv div span{display:block;color:var(--mut);font-size:12px}.kv div b{font-size:16px}
+.pill{display:inline-block;padding:1px 8px;border-radius:99px;font-size:12px;border:1px solid var(--line)}.ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}
+button.b,select,input,textarea{font:inherit;color:var(--fg);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:5px 10px}
+button.b{cursor:pointer}button.b:hover{border-color:var(--acc)}button.p{background:var(--acc);color:#fff;border-color:var(--acc)}button.d{color:var(--bad)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
+pre{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:10px;overflow:auto;max-height:480px;margin:0;white-space:pre-wrap;word-break:break-word;font:12px/1.4 ui-monospace,Consolas,monospace}
+img.shot{max-width:100%;border:1px solid var(--line);border-radius:6px;margin-top:8px}
+.mut{color:var(--mut)}.hide{display:none}.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}@media(max-width:900px){.grid2{grid-template-columns:1fr}}
+tr.sel td{background:color-mix(in srgb,var(--acc) 10%,transparent)}
+</style></head><body>
+<header><h1>edgeai portal</h1>
+<nav><button data-t="overview" class="on">Overview</button><button data-t="cache">Caches</button><button data-t="play">Playground</button></nav>
+<span class="mut" id="stamp" style="margin-left:auto"></span></header>
+<main>
+<section id="t-overview">
+ <div class="card"><h2>Orchestrator</h2><div class="kv" id="master"></div></div>
+ <div class="card"><h2>Group (processes)</h2><table id="nodes"></table><p class="mut">One master holds the lock; if it dies a standby takes over and a replacement is started.</p></div>
+ <div class="card"><h2>Profiles</h2><table id="profiles"></table><div id="openres" class="mut"></div></div>
+ <div class="card"><h2>Sessions holding tabs</h2><table id="leases"></table></div>
+</section>
+<section id="t-cache" class="hide">
+ <div class="card"><h2>Power BI cache</h2>
+  <div class="row"><span class="mut" id="cachedir"></span><button class="b" id="cache-reload">Reload list</button><button class="b d" id="cache-all">Purge all</button></div>
+  <table id="cache"></table></div>
+ <div class="card hide" id="cache-view"><h2 id="cache-title">Entry</h2><div class="row"><button class="b d" id="cache-purge">Purge this entry</button><button class="b" id="cache-close">Close</button></div><pre id="cache-body"></pre></div>
+</section>
+<section id="t-play" class="hide">
+ <div class="grid2">
+  <div class="card"><h2>Profile and tabs</h2>
+   <div class="row"><select id="pg-profile"></select><button class="b" id="pg-tabs">Refresh tabs</button></div>
+   <table id="pg-tablist"></table></div>
+  <div class="card"><h2>Command</h2>
+   <div class="row"><select id="pg-cmd"></select><input id="pg-args" size="34" placeholder="arguments, e.g. https://example.com"></div>
+   <div class="row"><label>tab <input id="pg-tab" size="6" placeholder="selected"></label><label>limit <input id="pg-limit" size="4"></label>
+    <label><input type="checkbox" id="pg-json"> json</label><label><input type="checkbox" id="pg-yes"> yes (apply changes)</label><label><input type="checkbox" id="pg-force"> force</label></div>
+   <div class="row"><button class="b p" id="pg-run">Run</button><span class="mut" id="pg-hint"></span></div>
+   <div class="row"><b>Quick:</b><button class="b" data-q="tabs">tabs</button><button class="b" data-q="snapshot">snapshot</button><button class="b" data-q="text">text</button><button class="b" data-q="screenshot">screenshot</button><button class="b" data-q="back">back</button></div>
+  </div>
+ </div>
+ <div class="card"><h2>Result <span class="mut" id="pg-time"></span></h2><pre id="pg-out">Run a command.</pre><img id="pg-img" class="shot hide" alt="screenshot"></div>
+</section>
+</main>
+<script>
+const $=s=>document.querySelector(s);
+const el=(t,o={},...k)=>{const e=document.createElement(t);for(const[a,v]of Object.entries(o)){if(a==='class')e.className=v;else if(a.startsWith('on'))e.addEventListener(a.slice(2),v);else e.setAttribute(a,v)}for(const c of k.flat())e.append(c instanceof Node?c:document.createTextNode(c??''));return e};
+const api=async(p,body)=>{const r=await fetch(p,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});if(!r.ok)throw new Error(await r.text());return r.json()};
+function table(t,head,rows){t.replaceChildren(el('tr',{},head.map(h=>el('th',{},h))),...rows.map(r=>r instanceof Node?r:el('tr',{},r.map(c=>el('td',{},c)))));if(!rows.length)t.append(el('tr',{},el('td',{class:'mut',colspan:head.length},'none')))}
+let tab='overview',profile='',info=null;
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x===b));['overview','cache','play'].forEach(n=>$('#t-'+n).classList.toggle('hide',n!==tab));if(tab==='cache')loadCache();if(tab==='play')loadTabs()});
+
+async function refresh(){try{info=await api('/api/info')}catch(e){$('#stamp').textContent='disconnected: '+e.message;return}
+ $('#stamp').textContent='updated '+new Date().toLocaleTimeString();const m=info.master;
+ $('#master').replaceChildren(...[['PID',m.pid],['Version',m.version],['Up for',m.uptime],['Requests',m.requests],['Idle for',m.idleFor],['Idle timeout',m.idleTimeout],['Folder',info.dir]].map(([k,v])=>el('div',{},el('span',{},k),el('b',{},String(v)))));
+ table($('#nodes'),['PID','Role','Heartbeat'],info.nodes.map(n=>[String(n.pid),el('span',{class:'pill '+(n.role==='master'?'ok':'')},n.role),el('span',{class:n.alive?'ok':'bad'},n.alive?'alive ('+n.ageSec+'s ago)':'silent '+n.ageSec+'s')]));
+ table($('#profiles'),['Name','Mode','Where','State',''],info.profiles.map(p=>[p.name,p.mode,p.where,el('span',{class:p.running?'ok':'mut'},p.running?'running':'not running'),p.running?'':el('button',{class:'b',onclick:()=>openProfile(p)},p.mode==='attach'?'Attach':'Start')]));
+ table($('#leases'),['Tab','Session','Doing','Since'],info.leases.map(l=>[l.key,l.owner,l.label||'',new Date(l.since).toLocaleTimeString()]));
+ const sel=$('#pg-profile'),cur=sel.value||profile;const run=info.profiles.filter(p=>p.running);
+ sel.replaceChildren(...run.map(p=>el('option',{value:p.name},p.name)));if(run.some(p=>p.name===cur))sel.value=cur;profile=sel.value}
+async function openProfile(p){$('#openres').textContent='Opening '+p.name+'… (an attach shows Edge\'s Allow prompt)';const r=await api('/api/profile/open',{spec:{name:p.name,mode:p.mode}});$('#openres').textContent=r.error?r.error:'Opened '+p.name;refresh()}
+
+let cacheSel='';
+async function loadCache(){const c=await api('/api/cache');$('#cachedir').textContent=c.dir;
+ table($('#cache'),['Kind','Name','Key','Saved','Size',''],(c.entries||[]).map(e=>el('tr',{class:e.file===cacheSel?'sel':''},[e.kind,e.name||'',e.key,e.savedAt,(e.bytes/1024).toFixed(1)+' KB'].map(x=>el('td',{},x)),el('td',{},el('button',{class:'b',onclick:()=>readCache(e)},'Read'),' ',el('button',{class:'b d',onclick:()=>purge(e.file)},'Purge')))))}
+async function readCache(e){cacheSel=e.file;$('#cache-view').classList.remove('hide');$('#cache-title').textContent=e.kind+' · '+(e.name||e.key);
+ const r=await fetch('/api/cache/read?file='+encodeURIComponent(e.file));const t=await r.text();let s=t;try{s=JSON.stringify(JSON.parse(t),null,2)}catch{};$('#cache-body').textContent=s;loadCache()}
+async function purge(f){if(!confirm(f==='all'?'Purge the whole Power BI cache? The next model/fields read takes minutes.':'Purge '+f+'?'))return;const r=await api('/api/cache/purge',{file:f});if(r.error)alert(r.error);if(f===cacheSel||f==='all'){cacheSel='';$('#cache-view').classList.add('hide')}loadCache()}
+$('#cache-reload').onclick=loadCache;$('#cache-all').onclick=()=>purge('all');$('#cache-purge').onclick=()=>purge(cacheSel);$('#cache-close').onclick=()=>{cacheSel='';$('#cache-view').classList.add('hide');loadCache()};
+
+const cmds={tabs:'list tabs',select:'<tab> make it the default',open:'[url] new tab',close:'[tab]',goto:'<url>',back:'',snapshot:'[limit] headings and interactive elements',text:'visible text',query:'<css> [attr...]',click:'<ref | text=… | css>',type:'<target> <text>',press:'<key> e.g. Enter',scroll:'[dy]',wait:'<target> [ms]',dialog:'accept|dismiss [text]',screenshot:'',status:'',bookmarks:'[query]',teams:'[chats|read|search …]',mail:'[folders|list|read …]',powerbi:'[pages|read|slicers|bookmarks …]'};
+$('#pg-cmd').replaceChildren(...Object.keys(cmds).map(c=>el('option',{value:c},c)));
+$('#pg-cmd').onchange=()=>$('#pg-hint').textContent=cmds[$('#pg-cmd').value];$('#pg-cmd').onchange();
+function split(s){const out=[];const re=/"([^"]*)"|(\S+)/g;let m;while(m=re.exec(s))out.push(m[1]!==undefined?m[1]:m[2]);return out}
+async function runCmd(cmd,args,extra={}){const t0=performance.now();$('#pg-out').textContent='Running '+cmd+'…';$('#pg-img').classList.add('hide');
+ const req={cmd,args,tab:$('#pg-tab').value.trim(),limit:parseInt($('#pg-limit').value)||0,json:$('#pg-json').checked,yes:$('#pg-yes').checked,force:$('#pg-force').checked,...extra};
+ let r;try{r=await api('/api/run',{profile:$('#pg-profile').value,req})}catch(e){$('#pg-out').textContent=e.message;return}
+ $('#pg-time').textContent='· '+Math.round(performance.now()-t0)+' ms';
+ if(r.error){$('#pg-out').textContent='Error: '+r.error;return}
+ if(r.image){$('#pg-img').src='data:image/png;base64,'+r.image;$('#pg-img').classList.remove('hide');$('#pg-out').textContent='Screenshot';return}
+ let v=r.result;if(typeof v==='string'){$('#pg-out').textContent=v}else $('#pg-out').textContent=JSON.stringify(v,null,2);return v}
+async function loadTabs(){if(!$('#pg-profile').value){table($('#pg-tablist'),['Start a profile on the Overview tab first'],[]);return}
+ const r=await api('/api/run',{profile:$('#pg-profile').value,req:{cmd:'tabs'}});if(r.error){table($('#pg-tablist'),['Error'],[[r.error]]);return}
+ const list=Array.isArray(r.result)?r.result:(r.result&&r.result.tabs)||[];
+ table($('#pg-tablist'),['#','Title','',''],list.map(t=>el('tr',{class:t.selected?'sel':''},el('td',{},String(t.index)),el('td',{},(t.title||'(no title)')+' ',el('span',{class:'mut'},(t.url||'').slice(0,70)),t.busy?el('span',{class:'pill warn'},' busy: '+t.busy):''),
+  el('td',{},el('button',{class:'b',onclick:async()=>{await runCmd('select',[String(t.index)]);loadTabs()}},'Select')),el('td',{},el('button',{class:'b',onclick:()=>{$('#pg-tab').value=t.index}},'Target')))))}
+$('#pg-tabs').onclick=loadTabs;$('#pg-profile').onchange=()=>{profile=$('#pg-profile').value;loadTabs()};
+$('#pg-run').onclick=async()=>{await runCmd($('#pg-cmd').value,split($('#pg-args').value));loadTabs()};
+$('#pg-args').addEventListener('keydown',e=>{if(e.key==='Enter')$('#pg-run').click()});
+document.querySelectorAll('[data-q]').forEach(b=>b.onclick=()=>runCmd(b.dataset.q,[]));
+refresh();setInterval(()=>{if(tab==='overview')refresh()},5000);
+</script></body></html>

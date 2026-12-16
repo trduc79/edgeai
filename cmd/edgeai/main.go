@@ -14,7 +14,7 @@ import (
 	"edgeai/internal/browser"
 	"edgeai/internal/cdp"
 	"edgeai/internal/cmds"
-	"edgeai/internal/daemon"
+	"edgeai/internal/hub"
 	"edgeai/internal/mcp"
 	"edgeai/internal/nativemsg"
 )
@@ -25,12 +25,18 @@ const usage = `edgeai %s - drive your existing Edge (real profile) over CDP, no 
 
 Usage: edgeai [global flags] <command> [args]
 
-Session (one "Allow" prompt per session instead of one per command):
-  serve                       start a background session connected to Edge; every later
-                              command (and edgeai mcp) runs through it automatically
-                              (--idle 30m = stop after inactivity, 0 = never; --foreground)
-  stop                        end the session (Edge and its tabs stay open)
-  session                     show whether a session is running
+Orchestrator (every edgeai of a user shares ~/.edgeai; 3 processes, one master, the others take over if it dies):
+  serve                       start the group (any command also starts it when none runs). --idle 30m = stop
+                              after inactivity, 0 = never; --nodes N group size; --foreground = run one node here
+  stop                        clean stop of the whole group (Edge and its tabs stay open)
+  session                     master pid, nodes alive, running profiles
+  portal                      open the web portal: overview, caches (read / purge), playground for tabs
+                              and commands (--no-open = just print the link)
+  profiles                    running profiles, clones made before, your Edge profiles you could clone
+  profile-open <name|attach|clone>
+                              start/reuse a known profile; attach = your own Edge (one Allow prompt);
+                              clone --profile "Profile 1" [--text <name>] --yes = copy it once and start it
+  --use <name>                EDGEAI_PROFILE: which orchestrator profile this command is for
 
 Commands:
   mcp                         run as an MCP stdio server (for Claude Desktop, VS Code, Cursor...)
@@ -200,7 +206,7 @@ Global flags (or env vars):
   --channel stable|beta|dev|canary   EDGE_CHANNEL
   --user-data-dir <dir>       EDGE_USER_DATA_DIR  (clone-mode profile copy)
   --endpoint <ws://...|http://127.0.0.1:9222>  EDGE_CDP_ENDPOINT
-  --no-session                connect directly even if a session is running
+  --no-session                connect directly, without the orchestrator
   --allow-eval                expose edge_evaluate in MCP mode (EDGE_ALLOW_EVAL=1)
   --on-dialog accept|dismiss|leave   answer JS dialogs that an action opens (EDGEAI_ON_DIALOG).
                               Default: leave when a session is running (answer later with
@@ -253,6 +259,9 @@ func main() {
 	noSession := fs.Bool("no-session", false, "")
 	idle := fs.Duration("idle", 30*time.Minute, "")
 	foreground := fs.Bool("foreground", false, "")
+	hubProfile := fs.String("use", os.Getenv("EDGEAI_PROFILE"), "")
+	noOpen := fs.Bool("no-open", false, "")
+	nodes := fs.Int("nodes", hub.GroupSize, "")
 	showVersion := fs.Bool("version", false, "")
 	account := fs.String("account", "", "")
 	since := fs.String("since", "", "")
@@ -329,76 +338,103 @@ func main() {
 	}
 	cmd, rest := pos[0], pos[1:]
 	opts := cdp.Options{Endpoint: *endpoint, UserDataDir: *udd, Channel: *channel}
-	key, target := daemon.Key(opts)
-
-	// Flags that select the Edge instance, passed on to a background session.
-	var targetArgs []string
-	for _, kv := range [][2]string{{"channel", *channel}, {"user-data-dir", *udd}, {"endpoint", *endpoint}} {
-		if kv[1] != "" {
-			targetArgs = append(targetArgs, "--"+kv[0], kv[1])
-		}
-	}
+	browser.MigrateLegacyState()
+	spec, haveSpec := hub.FromOptions(opts)
+	hopts := hub.Options{Idle: *idle, Size: *nodes}
 
 	switch cmd {
 	case "serve":
-		if *foreground {
-			b := browser.New(opts)
-			local := &cmds.Local{B: b, DefaultOnDialog: "leave", DefaultProfile: *profile, Isolate: os.Getenv("EDGEAI_SHARED_WINDOW") == ""}
-			srv := &daemon.Server{Runner: local, Idle: *idle, Key: key, Target: target, Version: version}
-			err := srv.Serve(func() error {
-				_, err := b.Version() // connect now: Edge shows its Allow prompt at this point
-				return err
-			})
-			if err != nil {
+		if *foreground { // one process of the group: standby, or master while it holds the lock
+			n := &hub.Node{Idle: *idle, Version: version, Size: *nodes}
+			if err := n.Run(); err != nil {
 				fmt.Fprintln(os.Stderr, "Error:", err)
 				os.Exit(1)
 			}
 			return
 		}
-		fmt.Fprintf(os.Stderr, "Starting session for %s... (if Edge asks to allow remote debugging, click Allow)\n", target)
-		st, err := daemon.Spawn(key, append(targetArgs, "--idle", idle.String()), 90*time.Second)
-		if err != nil && st == nil {
+		fmt.Fprintln(os.Stderr, "Starting the edgeai orchestrator group (3 processes: one master, two standbys)...")
+		c, err := hub.Ensure(hopts)
+		if err != nil {
 			fail(err)
 		}
-		out(map[string]any{"session": "running", "pid": st.PID, "target": st.Target, "idleTimeout": st.Idle,
-			"note": map[bool]string{true: "a session was already running", false: "started"}[err != nil]})
+		res := map[string]any{"orchestrator": "running", "pid": c.St.PID, "port": c.St.Port, "dir": hub.Dir()}
+		if haveSpec { // serve --endpoint / --user-data-dir: bring that profile up too
+			fmt.Fprintf(os.Stderr, "Opening %s... (if Edge asks to allow remote debugging, click Allow)\n", spec.Desc())
+			if _, err := c.Open(spec, false); err != nil {
+				res["profile"] = "not opened: " + err.Error()
+			} else {
+				res["profile"] = spec.Name
+			}
+		}
+		out(res)
+		return
+	case "portal":
+		c, err := hub.Ensure(hopts)
+		if err != nil {
+			fail(err)
+		}
+		u := c.St.PortalURL()
+		if u == "" {
+			fail(fmt.Errorf("the orchestrator (pid %d) has no portal; it is an older edgeai, run edgeai stop and edgeai portal again", c.St.PID))
+		}
+		if !*noOpen {
+			if err := hub.OpenURL(u); err != nil {
+				fmt.Fprintln(os.Stderr, "could not open a browser:", err)
+			}
+		}
+		out(map[string]any{"portal": u, "note": "opens in your default browser; the link logs that browser in, keep it to yourself"})
 		return
 	case "stop":
-		c, err := daemon.Connect(opts)
+		st, err := hub.Find()
 		if err != nil {
-			out(map[string]any{"session": "none running", "target": target})
+			out(map[string]any{"session": "none running"})
 			return
 		}
-		if err := c.Stop(); err != nil {
+		if err := hub.ClientFor(st).Stop(); err != nil {
 			fail(err)
 		}
-		out(map[string]any{"session": "stopped", "pid": c.St.PID, "target": c.St.Target})
+		out(map[string]any{"session": "stopped", "pid": st.PID})
 		return
 	case "session":
-		c, err := daemon.Connect(opts)
+		st, err := hub.Find()
 		if err != nil {
-			out(map[string]any{"session": "none running", "target": target, "start": "edgeai serve"})
+			out(map[string]any{"session": "none running", "nodesAlive": hub.LiveNodes(), "start": "edgeai serve"})
 			return
 		}
+		c := hub.ClientFor(st)
 		h, _ := c.Health()
 		h["session"] = "running"
-		h["started"] = c.St.Started.Format(time.RFC3339)
+		h["started"] = st.Started.Format(time.RFC3339)
+		h["dir"] = hub.Dir()
 		out(h)
 		return
 	}
 
-	// Choose how to run: through a running session, or directly.
+	// Choose how to run: through the orchestrator (it owns the Edge connections and the profiles),
+	// or directly with --no-session.
 	var run cmds.Runner
 	via := "direct connection"
 	staleSession := ""
 	if !*noSession {
-		if c, err := daemon.Connect(opts); err == nil {
-			run = c
-			via = fmt.Sprintf("session pid %d", c.St.PID)
-			if c.St.Version != version {
-				staleSession = fmt.Sprintf("\nHint: the running session (pid %d) is edgeai %s, this is %s. Restart it to get new commands: "+
-					"edgeai stop, then edgeai serve (the keepalive task restarts it by itself), or add --no-session.", c.St.PID, c.St.Version, version)
+		hopts.Idle = *idle
+		if c, err := hub.Ensure(hopts); err == nil {
+			c.Opts = hopts
+			if haveSpec {
+				c.Spec = &spec
 			}
+			if *hubProfile != "" {
+				c.Profile = *hubProfile
+			}
+			run = c
+			via = fmt.Sprintf("orchestrator pid %d", c.St.PID)
+			if c.St.Version != version {
+				staleSession = fmt.Sprintf("\nHint: the running orchestrator (pid %d) is edgeai %s, this is %s. Restart it to get new commands: "+
+					"edgeai stop, then edgeai serve, or add --no-session.", c.St.PID, c.St.Version, version)
+			}
+		} else if cmd == "mcp" {
+			mcp.Log("edgeai mcp: orchestrator unavailable (%v); connecting directly", err)
+		} else {
+			fail(err)
 		}
 	}
 	if run == nil {
@@ -539,13 +575,13 @@ func runNativeHost() {
 // handleNative connects to the running session fresh for each request, so the
 // popup always reflects the current connection state.
 func handleNative(req nativeRequest) map[string]any {
-	prefer := ""
-	if udd := os.Getenv("EDGE_USER_DATA_DIR"); udd != "" {
-		_, prefer = daemon.Key(cdp.Options{UserDataDir: udd})
-	}
-	c, err := daemon.FindAny(prefer)
+	st, err := hub.Find()
 	if err != nil {
 		return map[string]any{"ok": false, "connected": false, "error": err.Error()}
+	}
+	c := hub.ClientFor(st)
+	if spec, ok := hub.FromOptions(cdp.Options{}); ok { // EDGE_USER_DATA_DIR etc. pick the profile
+		c.Spec = &spec
 	}
 	switch req.Op {
 	case "", "health":

@@ -114,6 +114,24 @@ func tools(run cmds.Runner, allowEval bool) []tool {
 		})
 	}
 	ts := []tool{
+		{"edge_profiles", "List the Edge profiles the orchestrator can drive: running ones, clones made before, your own Edge (attach) and the Edge profiles you could clone. " +
+			"If another tool says NO PROFILE SELECTED, call this, then edge_open_profile.", schema(nil), simple("profiles")},
+		{"edge_open_profile", "Choose (and start if needed) the Edge this session drives. name = a profile from edge_profiles (cloned before: it is just started or reused). " +
+			"mode=attach connects your own running Edge (needs remote debugging ticked at edge://inspect; Edge shows one Allow prompt). " +
+			"mode=clone with profile=<Edge profile folder> copies that profile once; the copy takes minutes and needs a sign-in, so ask the user first and pass confirm=true only after they agree.",
+			schema(map[string]any{"name": desc(pStr, "A listed profile name, or the name to give a new clone"), "mode": desc(pStr, "attach | clone"),
+				"profile": desc(pStr, `clone: the Edge profile folder to copy, e.g. "Profile 1"`), "confirm": desc(pBool, "clone: allow making the copy")}),
+			do(func(a args) cmds.Request {
+				what := a.str("mode")
+				if what == "" {
+					what = a.str("name")
+				}
+				r := cmds.Request{Cmd: "profile-open", Args: []string{what}, Profile: a.str("profile"), Yes: a.boolean("confirm")}
+				if a.str("mode") != "" {
+					r.Text = a.str("name")
+				}
+				return r
+			})},
 		{"edge_status", "Connect to Edge and show version, mode and endpoint.", schema(nil), simple("status")},
 		{"edge_tabs", "List open tabs.", schema(nil), simple("tabs")},
 		{"edge_select_tab", "Make a tab the default target and bring it to front.", schema(map[string]any{"tab": pTab}, "tab"),
@@ -273,12 +291,12 @@ func tools(run cmds.Runner, allowEval bool) []tool {
 			"There is no rename or delete, by design.",
 			schema(map[string]any{"name": desc(pStr, "Name of the new folder"), "parent": desc(pStr, "Parent folder (index, name or Parent/Child from mail_folders). Omit for the top level of the mailbox"),
 				"toMailbox": desc(pStr, "Words from the mailbox name when the pane shows several mailboxes"),
-				"confirm": desc(pBool, "true = really create it. Omit or false = check only"), "account": pMailAccount, "tab": pTab}, "name"),
+				"confirm":   desc(pBool, "true = really create it. Omit or false = check only"), "account": pMailAccount, "tab": pTab}, "name"),
 			mail("mkfolder", func(a args, r *cmds.Request) {
 				r.Args = append(r.Args, a.str("name"))
 				r.Parent, r.ToMailbox, r.Yes = a.str("parent"), a.str("toMailbox"), a.boolean("confirm")
 			})},
-		tool{"mail_mark","Outlook on the web: mark ONE message read or unread without opening it. This changes the user's mailbox: " +
+		tool{"mail_mark", "Outlook on the web: mark ONE message read or unread without opening it. This changes the user's mailbox: " +
 			"call it first WITHOUT confirm (preview), show that to the user, and only call again with confirm=true after they agree. Refuses the Drafts folder.",
 			schema(map[string]any{"message": desc(pStr, "Index or id from mail_list, or words from the sender or subject"),
 				"state": desc(pStr, `"read" or "unread"`), "folder": pFolder, "confirm": desc(pBool, "true = really change it. Omit or false = preview only"),
@@ -302,7 +320,7 @@ func tools(run cmds.Runner, allowEval bool) []tool {
 				}
 				return mail(sub, func(a args, r *cmds.Request) { r.Args = append(r.Args, a.str("message")); r.Yes = a.boolean("confirm") })(a)
 			}},
-		tool{"mail_move","Outlook on the web: move ONE message to a folder of this or another mailbox in the folder pane. This changes the user's mailbox: " +
+		tool{"mail_move", "Outlook on the web: move ONE message to a folder of this or another mailbox in the folder pane. This changes the user's mailbox: " +
 			"call it first WITHOUT confirm (preview: shows the message and destination, moves nothing), show that to the user, and only call again with confirm=true after they agree.",
 			schema(map[string]any{"message": desc(pStr, "Index or id from mail_list, or words from the sender or subject"),
 				"to":        desc(pStr, `Destination folder: index from mail_folders, a name, or "Parent/Child"`),
@@ -428,7 +446,7 @@ func tools(run cmds.Runner, allowEval bool) []tool {
 				}
 				r.JSON = a.boolean("json")
 			})},
-		tool{"powerbi_cache","Power BI on the web: list what powerbi_model and powerbi_fields have cached (semantic models by model id, report field mappings by report id, with when they were read), or clear entries. " +
+		tool{"powerbi_cache", "Power BI on the web: list what powerbi_model and powerbi_fields have cached (semantic models by model id, report field mappings by report id, with when they were read), or clear entries. " +
 			"A cached model or field mapping is returned at once, with no browser steps; pass refresh to read again.",
 			schema(map[string]any{"clear": desc(pStr, "Omit to list. \"all\", or a model or report id, or part of a file name, to remove those entries")}),
 			pbi("cache", func(a args, r *cmds.Request) {
@@ -466,11 +484,11 @@ func tools(run cmds.Runner, allowEval bool) []tool {
 			"Returns what the visual showed before and after. It changes the view only (nothing is saved to the report). " +
 			"Then call powerbi_read for the new numbers.",
 			schema(map[string]any{"visual": desc(pStr, "Index from the list, or words of the visual's title or type; omit to list"),
-				"action": desc(pStr, "up | down | next | expand | mode | points"),
+				"action":     desc(pStr, "up | down | next | expand | mode | points"),
 				"values":     map[string]any{"type": "array", "items": pStr, "description": "mode: [\"on\"] or [\"off\"]"},
 				"pointIndex": desc(pNum, "down: the data point's index from the points action (a number, never text)"),
 				"pointText":  desc(pStr, "down: words in the data point's series and label; always treated as text, even if it looks like a number (a year)"),
-				"json":   desc(pBool, "Structured JSON instead of text"), "tab": pTab}),
+				"json":       desc(pBool, "Structured JSON instead of text"), "tab": pTab}),
 			pbi("drill", func(a args, r *cmds.Request) {
 				if v := a.str("visual"); v != "" {
 					r.Args = append(r.Args, v, a.str("action"))

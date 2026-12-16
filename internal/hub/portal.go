@@ -1,0 +1,248 @@
+package hub
+
+// The web portal: a small page served by the master on its own loopback port, to see what the
+// orchestrator is doing, look at and purge the caches, and try commands on a profile's tabs in a
+// playground. `edgeai portal` opens it.
+//
+// Security: loopback only; a login code (separate from the API token) that `edgeai portal` reads
+// from orchestrator.json and exchanges for an HttpOnly SameSite=Strict cookie; a Host check against
+// DNS rebinding; and every POST must carry the portal's own Origin. The playground cannot run
+// `eval`. Page content (tab titles, cached names) is shown as text, never as HTML.
+
+import (
+	"crypto/subtle"
+	_ "embed"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"edgeai/internal/browser"
+	"edgeai/internal/browser/powerbi"
+	"edgeai/internal/cmds"
+)
+
+//go:embed portal.html
+var portalHTML []byte
+
+const portalCookie = "edgeai_portal"
+
+// playground is what the portal may run. No eval (it would run any code in a signed-in page).
+var playground = map[string]bool{
+	"status": true, "tabs": true, "select": true, "open": true, "close": true, "goto": true, "back": true,
+	"snapshot": true, "text": true, "query": true, "click": true, "type": true, "press": true, "scroll": true,
+	"wait": true, "dialog": true, "screenshot": true, "bookmarks": true, "teams": true, "mail": true, "powerbi": true,
+}
+
+func (m *master) startPortal(token string) (int, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	srv := &http.Server{Handler: m.portalHandler(port, token), ReadHeaderTimeout: 10 * time.Second}
+	go func() { _ = srv.Serve(ln) }()
+	go func() { <-m.stop; _ = srv.Close() }()
+	return port, nil
+}
+
+func (m *master) portalHandler(port int, token string) http.Handler {
+	mux := http.NewServeMux()
+	self := fmt.Sprintf("127.0.0.1:%d", port)
+
+	authed := func(r *http.Request) bool {
+		c, err := r.Cookie(portalCookie)
+		return err == nil && subtle.ConstantTimeCompare([]byte(c.Value), []byte(token)) == 1
+	}
+	api := func(post bool, h func(w http.ResponseWriter, r *http.Request)) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if !authed(r) {
+				http.Error(w, "not logged in: open the portal with `edgeai portal`", http.StatusUnauthorized)
+				return
+			}
+			if post {
+				if r.Method != http.MethodPost {
+					http.Error(w, "POST only", http.StatusMethodNotAllowed)
+					return
+				}
+				if o := r.Header.Get("Origin"); o != "http://"+self && o != "http://localhost:"+fmt.Sprint(port) {
+					http.Error(w, "bad origin", http.StatusForbidden)
+					return
+				}
+			}
+			h(w, r)
+		}
+	}
+
+	mux.HandleFunc("/login", func(w http.ResponseWriter, r *http.Request) {
+		if subtle.ConstantTimeCompare([]byte(r.URL.Query().Get("t")), []byte(token)) != 1 {
+			http.Error(w, "bad login code", http.StatusUnauthorized)
+			return
+		}
+		http.SetCookie(w, &http.Cookie{Name: portalCookie, Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			http.NotFound(w, r)
+			return
+		}
+		if !authed(r) {
+			http.Error(w, "not logged in: open the portal with `edgeai portal`", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write(portalHTML)
+	})
+
+	mux.HandleFunc("/api/info", api(false, func(w http.ResponseWriter, r *http.Request) { writeJSON(w, m.info()) }))
+
+	mux.HandleFunc("/api/run", api(true, func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Profile string       `json:"profile"`
+			Req     cmds.Request `json:"req"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
+			writeJSON(w, Response{Error: "bad request: " + err.Error()})
+			return
+		}
+		if !playground[in.Req.Cmd] {
+			writeJSON(w, Response{Error: fmt.Sprintf("%q is not available in the playground", in.Req.Cmd)})
+			return
+		}
+		in.Req.Owner, in.Req.Lease = "", false // act like the CLI: respects other sessions' leases, takes none
+		m.touch()
+		lp, err := m.pick(RunRequest{Profile: in.Profile})
+		if err != nil {
+			writeJSON(w, Response{Error: err.Error()})
+			return
+		}
+		res, err := lp.local.Run(in.Req)
+		writeJSON(w, encode(res, err))
+	}))
+
+	mux.HandleFunc("/api/profile/open", api(true, func(w http.ResponseWriter, r *http.Request) {
+		var in OpenRequest
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
+			writeJSON(w, Response{Error: "bad request: " + err.Error()})
+			return
+		}
+		m.touch()
+		lp, err := m.open(in.Spec, in.Create)
+		if err != nil {
+			writeJSON(w, Response{Error: err.Error()})
+			return
+		}
+		writeJSON(w, encode(map[string]any{"profile": lp.spec.Name, "where": lp.spec.Desc()}, nil))
+	}))
+
+	mux.HandleFunc("/api/cache", api(false, func(w http.ResponseWriter, r *http.Request) {
+		res, err := powerbi.PowerBICache("")
+		if err != nil {
+			writeJSON(w, Response{Error: err.Error()})
+			return
+		}
+		writeJSON(w, res)
+	}))
+	mux.HandleFunc("/api/cache/read", api(false, func(w http.ResponseWriter, r *http.Request) {
+		b, err := powerbi.CacheRead(r.URL.Query().Get("file"))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(b)
+	}))
+	mux.HandleFunc("/api/cache/purge", api(true, func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			File string `json:"file"` // one file name, or "all"
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&in); err != nil {
+			writeJSON(w, Response{Error: "bad request"})
+			return
+		}
+		if in.File == "all" {
+			res, err := powerbi.PowerBICache("all")
+			if err != nil {
+				writeJSON(w, Response{Error: err.Error()})
+				return
+			}
+			writeJSON(w, res)
+			return
+		}
+		if err := powerbi.CachePurge(in.File); err != nil {
+			writeJSON(w, Response{Error: err.Error()})
+			return
+		}
+		writeJSON(w, map[string]any{"removed": 1})
+	}))
+
+	// DNS-rebinding guard for everything.
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != self && r.Host != fmt.Sprintf("localhost:%d", port) {
+			http.Error(w, "bad host", http.StatusForbidden)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+// info is the overview page: the master, the three nodes, profiles, who holds which tab, the caches' size.
+func (m *master) info() map[string]any {
+	m.mu.Lock()
+	idle := time.Since(m.last).Round(time.Second).String()
+	reqs := m.requests
+	m.mu.Unlock()
+
+	type nodeInfo struct {
+		PID    int    `json:"pid"`
+		Alive  bool   `json:"alive"`
+		AgeSec int    `json:"ageSec"`
+		Role   string `json:"role"`
+	}
+	nodes := []nodeInfo{}
+	ents, _ := os.ReadDir(nodesDir())
+	for _, e := range ents {
+		var pid int
+		fmt.Sscanf(strings.TrimSuffix(e.Name(), ".json"), "%d", &pid)
+		fi, err := e.Info()
+		if err != nil || pid == 0 {
+			continue
+		}
+		age := time.Since(fi.ModTime())
+		role := "standby"
+		if pid == os.Getpid() {
+			role = "master"
+		}
+		nodes = append(nodes, nodeInfo{PID: pid, Alive: age < beatStale, AgeSec: int(age.Seconds()), Role: role})
+	}
+	sort.Slice(nodes, func(i, j int) bool { return nodes[i].PID < nodes[j].PID })
+
+	leases := []browser.LeaseInfo{}
+	for _, l := range browser.ActiveLeases() {
+		leases = append(leases, l)
+	}
+	sort.Slice(leases, func(i, j int) bool { return leases[i].Since.Before(leases[j].Since) })
+
+	l := m.listing()
+	if l.Profiles == nil {
+		l.Profiles = []ProfileInfo{}
+	}
+	if l.Edge == nil {
+		l.Edge = []EdgeProfile{}
+	}
+	return map[string]any{
+		"master": map[string]any{"pid": os.Getpid(), "version": m.node.Version, "requests": reqs, "idleFor": idle,
+			"idleTimeout": m.node.Idle.String(), "groupSize": m.node.Size, "started": m.started.Format(time.RFC3339),
+			"uptime": time.Since(m.started).Round(time.Second).String()},
+		"dir": Dir(), "cacheDir": filepath.Join(browser.StateDir(), "cache"),
+		"nodes": nodes, "profiles": l.Profiles, "edgeProfiles": l.Edge, "leases": leases,
+	}
+}

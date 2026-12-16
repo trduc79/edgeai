@@ -1,6 +1,6 @@
 //go:build windows
 
-package daemon
+package hub
 
 import (
 	"os"
@@ -32,4 +32,9 @@ func startDetached(cmd *exec.Cmd, log *os.File) error {
 		CreationFlags: detachedProcess | createNewProcessGroup | createNoWindow}
 	*cmd = *retry
 	return cmd.Start()
+}
+
+// quiet keeps a helper process (powershell, robocopy) from flashing a console window.
+func quiet(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}
 }
