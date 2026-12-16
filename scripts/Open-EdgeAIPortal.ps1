@@ -15,12 +15,16 @@
 #>
 [CmdletBinding()]
 param(
-  [string]$EdgeAI = (Join-Path (Split-Path $PSScriptRoot -Parent) 'bin\edgeai.exe'),
+  [string]$EdgeAI,
   [ValidateSet('Default','Edge')] [string]$Browser = 'Default',
   [string]$ProfileDirectory,
   [switch]$NoOpen
 )
 $ErrorActionPreference = 'Stop'
+if (-not $EdgeAI) {
+  $here = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
+  $EdgeAI = Join-Path (Split-Path $here -Parent) 'bin\edgeai.exe'
+}
 if (-not (Test-Path $EdgeAI)) { throw "edgeai.exe not found at $EdgeAI. Run .\build.ps1 first." }
 
 # --no-open: we open it ourselves so -Browser / -ProfileDirectory can be honoured.
