@@ -294,3 +294,16 @@ func TestDrillPointTextIsDefault(t *testing.T) {
 		t.Errorf("--index 1, got %v %v", p, err)
 	}
 }
+
+func TestBuildGridMergesScrolledReads(t *testing.T) {
+	// Two column bands read at two row positions; the frozen row header (x=0) repeats.
+	cells := []pbiCell{
+		{X: 0, Y: 0, Hdr: true, T: "Date"}, {X: 100, Y: 0, Hdr: true, T: "A"}, {X: 200, Y: 0, Hdr: true, T: "B"},
+		{X: 0, Y: 30, T: "d1"}, {X: 100, Y: 30, T: "1"}, {X: 200, Y: 31, T: "2"},
+		{X: 0, Y: 60, T: "d2"}, {X: 100, Y: 60, T: "3"}, {X: 200, Y: 60, T: "4"},
+	}
+	cols, rows := pbiBuildGrid(cells)
+	if strings.Join(cols, "|") != "Date|A|B" || len(rows) != 2 || strings.Join(rows[0], "|") != "d1|1|2" || strings.Join(rows[1], "|") != "d2|3|4" {
+		t.Fatalf("got %v %v", cols, rows)
+	}
+}

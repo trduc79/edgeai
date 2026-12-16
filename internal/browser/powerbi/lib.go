@@ -131,8 +131,70 @@ const pbiLib = `(() => {
     const rows = trs.map(r => $$('[role=columnheader],[role=rowheader],[role=gridcell]', r)
       .map(c => flat(c.innerText.replace(/\n?data bar \d+%/gi, '')))).filter(r => r.length);
     const hasHdr = trs[0] && $('[role=columnheader]', trs[0]);
-    const more = $$('*', v).some(e => e.scrollHeight > e.clientHeight + 4 && /(auto|scroll)/.test(getComputedStyle(e).overflowY));
-    return { columns: hasHdr ? rows[0] : undefined, rows: hasHdr ? rows.slice(1) : rows, more: more || undefined };
+    const sc = scrollers(v);
+    const hm = hMetric(v);
+    const more = sc.some(e => overflows(e, 'y')), moreX = sc.some(e => overflows(e, 'x')) || !!(hm && hm.max > 4);
+    return { columns: hasHdr ? rows[0] : undefined, rows: hasHdr ? rows.slice(1) : rows, more: more || undefined, moreX: moreX || undefined };
+  }
+
+  // ---- tables and matrices that scroll ---------------------------------------
+  // Power BI renders only the rows and columns in view. The elements that hold cells and overflow
+  // (hidden counts: the scroll bars are custom) are the visual's scrollers. Go wheels the pointer
+  // over the visual and calls tCells at each position; a cell's place is its position inside the
+  // visual plus the scroll offset of its ancestors, so frozen headers keep a fixed place.
+  const CELL = '[role=columnheader],[role=rowheader],[role=gridcell]';
+  const overflows = (e, ax) => ax === 'y'
+    ? e.scrollHeight > e.clientHeight + 4 && /(auto|scroll|hidden)/.test(getComputedStyle(e).overflowY)
+    : e.scrollWidth > e.clientWidth + 4 && /(auto|scroll|hidden)/.test(getComputedStyle(e).overflowX);
+  const scrollers = v => $$('*', v).filter(e => (overflows(e, 'y') || overflows(e, 'x')) && $(CELL, e));
+  const metric = (sc, ax) => {
+    const l = sc.filter(e => overflows(e, ax));
+    if (!l.length) return { top: 0, max: 0, view: 0 };
+    const e = l.sort((a, b) => (ax === 'y' ? b.scrollHeight - b.clientHeight - (a.scrollHeight - a.clientHeight) : b.scrollWidth - b.clientWidth - (a.scrollWidth - a.clientWidth)))[0];
+    return ax === 'y' ? { top: Math.round(e.scrollTop), max: e.scrollHeight - e.clientHeight, view: e.clientHeight }
+      : { top: Math.round(e.scrollLeft), max: e.scrollWidth - e.clientWidth, view: e.clientWidth };
+  };
+
+  // The cells rendered now, with their scroll-independent positions, plus the scroll state.
+  function tCells(vi) {
+    const v = visuals()[vi];
+    if (!v) return { ok: false };
+    v.scrollIntoView({ block: 'nearest' });
+    const vr = v.getBoundingClientRect();
+    // Reports are often scaled to fit the page: rects are scaled, scroll offsets are not.
+    const k = v.offsetWidth ? vr.width / v.offsetWidth : 1;
+    const cells = $$(CELL, v).map(c => {
+      const r = c.getBoundingClientRect();
+      if (r.width <= 0 && r.height <= 0) return null;
+      let sx = 0, sy = 0;
+      for (let p = c.parentElement; p && p !== v.parentElement; p = p.parentElement) {
+        sx += p.scrollLeft - (p.classList.contains('scrollable-cells-container') ? parseFloat(p.style.left) || 0 : 0);
+        sy += p.scrollTop;
+      }
+      return { x: Math.round((r.x - vr.x) / k + sx), y: Math.round((r.y - vr.y) / k + sy), hdr: c.getAttribute('role') === 'columnheader',
+        t: flat(c.innerText.replace(/\n?data bar \d+%/gi, '')) };
+    }).filter(Boolean);
+    const sc = scrollers(v);
+    const cx = Math.round(Math.max(0, vr.x) + (Math.min(innerWidth, vr.right) - Math.max(0, vr.x)) / 2);
+    const cy = Math.round(Math.max(0, vr.y) + (Math.min(innerHeight, vr.bottom) - Math.max(0, vr.y)) / 2);
+    return { ok: true, cells, sy: metric(sc, 'y'), sx: hMetric(v) || metric(sc, 'x'), cx, cy, k };
+  }
+
+  // Matrix columns sit in a container that Power BI moves with left, inside a viewport that is
+  // overflow:clip (so scrollLeft stays 0). Columns beyond the viewport are not all rendered.
+  function hMetric(v) {
+    const e = $('.scrollable-cells-container', v);
+    if (!e || !e.parentElement) return null;
+    const view = e.parentElement.clientWidth, total = parseFloat(e.style.width) || e.scrollWidth;
+    return { top: Math.round(-(parseFloat(e.style.left) || 0)), max: Math.max(0, Math.round(total - view)), view };
+  }
+  // One page sideways with the visual's own (visually hidden) scroll buttons.
+  function tHPage(vi, dir) {
+    const v = visuals()[vi];
+    const b = v && $(dir > 0 ? 'button.scrollRight' : 'button.scrollLeft', v);
+    if (!b) return false;
+    b.click();
+    return true;
   }
 
   function cards(v) {
@@ -173,15 +235,16 @@ const pbiLib = `(() => {
   }
 
   function snapshot() {
-    const raw = visuals().map(v => {
+    const all = visuals();
+    const raw = all.map(v => {
       const r = v.getBoundingClientRect();
-      return { v, type: typeOf(v), x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) };
+      return { v, vi: all.indexOf(v), type: typeOf(v), x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) };
     }).filter(o => o.type && o.w > 0 && o.h > 0);
     const labels = raw.filter(o => o.type === 'textbox' && flat(o.v.innerText).length <= 40);
     const out = [], used = new Set();
     raw.sort((a, b) => Math.round(a.y / 24) - Math.round(b.y / 24) || a.x - b.x);
     for (const o of raw) {
-      const v = o.v, t = o.type, e = { type: t, title: titleOf(v), x: o.x, y: o.y, w: o.w, h: o.h };
+      const v = o.v, t = o.type, e = { type: t, title: titleOf(v), x: o.x, y: o.y, w: o.w, h: o.h, vi: o.vi };
       if (t === 'shape' || t === 'image') continue;
       if (t === 'textbox') { e.text = clean(v.innerText); if (!e.text) continue; delete e.title; }
       else if (/slicer/i.test(t)) {
@@ -283,6 +346,24 @@ const pbiLib = `(() => {
   const SEL_CLS = /(^|[\s_-])(selected|isSelected|checked)($|[\s_-])/;
   const popupEl = () => $$('.slicer-dropdown-popup, [class*=slicer-dropdown-popup]').filter(shown)[0] || null;
   const centre = e => { const r = e.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; };
+
+  // Microsoft's "would love your perspective" rating survey pops up over reports and blocks clicks.
+  // This only locates its Cancel (or close) button; Go clicks it. Send is never touched.
+  function survey() {
+    const re = /would love your perspective|how likely are you to recommend|Microsoft Fabric \(including Power BI\)/i;
+    const hit = $$('[id^="obf-Dx"], [id*=DxToast], [class*=surveyM], .ms-Modal, [role=dialog]').filter(shown)
+      .filter(e => re.test(e.innerText || '')).sort((a, b) => (a.innerText || '').length - (b.innerText || '').length)[0];
+    if (!hit) return { found: false };
+    const isCancel = b => /^(cancel|not now|no thanks|dismiss)$/i.test(flat(b.innerText));
+    const isClose = b => /close|dismiss|cancel/i.test((b.getAttribute('aria-label') || '') + ' ' + (b.getAttribute('title') || '')) || /closeButton/i.test(String(b.className));
+    let root = hit;
+    for (let i = 0; i < 8 && root; i++, root = root.parentElement) {
+      const btns = $$('button, [role=button]', root).filter(shown);
+      const pick = btns.find(isCancel) || btns.find(isClose);
+      if (pick) return Object.assign({ found: true, label: flat(pick.innerText) || pick.getAttribute('aria-label') || '' }, centre(pick));
+    }
+    return { found: true };
+  }
 
   function slicerKind(v, type) {
     if ($('[role=combobox], .slicer-dropdown-menu', v)) return 'dropdown';
@@ -508,5 +589,5 @@ const pbiLib = `(() => {
   }
 
   return { state, sig, nav, openNav, snapshot, mode, modeMenu, pickMode, ribbonTab, selectionPane, toggleSelection,
-    selItems, expandOne, selectItem, wells, slicers, sResolve, sState, sFind, sScroll, sInput, dList, dPick, dInfo, dData, overlayOpen, menuItems };
+    selItems, expandOne, selectItem, wells, tCells, tHPage, survey, slicers, sResolve, sState, sFind, sScroll, sInput, dList, dPick, dInfo, dData, overlayOpen, menuItems };
 })()`

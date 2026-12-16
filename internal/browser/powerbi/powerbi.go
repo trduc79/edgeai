@@ -128,7 +128,9 @@ type PBIVisual struct {
 	Items      []PBIItem  `json:"items,omitempty"` // cards: label and value
 	Columns    []string   `json:"columns,omitempty"`
 	Rows       [][]string `json:"rows,omitempty"`
-	More       bool       `json:"more,omitempty"` // table scrolls: only the rendered rows are shown
+	More       bool       `json:"more,omitempty"`  // table scrolls vertically: only the rendered rows are shown
+	MoreX      bool       `json:"moreX,omitempty"` // table scrolls horizontally: only the rendered columns are shown
+	VI         *int       `json:"vi,omitempty"`    // position among the page's visuals (internal, cleared after reading)
 	Values     []string   `json:"values,omitempty"`
 	Selected   []string   `json:"selected,omitempty"`
 	Points     []string   `json:"points,omitempty"`
@@ -223,8 +225,13 @@ func (p *PBIPage) Transcript() string {
 			for _, r := range v.Rows {
 				fmt.Fprintf(&sb, "  %s\n", strings.Join(r, " | "))
 			}
-			if v.More {
+			switch {
+			case v.More && v.MoreX:
+				sb.WriteString("  (the table scrolls both ways: only the rows and columns Power BI has rendered are shown)\n")
+			case v.More:
 				sb.WriteString("  (the table scrolls: only the rows Power BI has rendered are shown)\n")
+			case v.MoreX:
+				sb.WriteString("  (the table scrolls sideways: only the columns Power BI has rendered are shown)\n")
 			}
 		default:
 			fmt.Fprintf(&sb, "Chart (%s)\n", head)
@@ -314,6 +321,7 @@ func (b *Client) pbiTab(o PBIOpts) (sid, id string, st pbiState, err error) {
 	for {
 		err = b.pbiCall(sid, "state()", &st)
 		if err == nil && st.SignedIn {
+			b.pbiDismissSurvey(sid)
 			return
 		}
 		if err == nil {
@@ -362,6 +370,7 @@ func (b *Client) pbiSettle(sid string, wantVisuals bool, quiet int, max time.Dur
 	var prev sig
 	stable := 0
 	for time.Now().Before(end) {
+		b.pbiDismissSurvey(sid) // the rating pop-up covers the report and blocks clicks
 		var s sig
 		if err := b.pbiCall(sid, "sig()", &s); err != nil {
 			return false, err
@@ -550,12 +559,7 @@ func (b *Client) PowerBIRead(o PBIOpts, page string) (*PBIPage, error) {
 	if len(p.Visuals) == 0 {
 		p.Warnings = append(p.Warnings, "no visuals found: this is not a report page (a list or home page), or it has not rendered. Open a report with `powerbi open`")
 	}
-	for _, v := range p.Visuals {
-		if v.More {
-			p.Warnings = append(p.Warnings, "a table scrolls; only the rows Power BI has rendered are included")
-			break
-		}
-	}
+	b.pbiExpandTables(sid, &p)
 	p.Warnings = append(p.Warnings, "only visuals rendered on screen are read, and chart values are the labels Power BI exposes; use `screenshot` to see the page itself")
 	return &p, nil
 }
