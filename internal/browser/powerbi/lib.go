@@ -3,7 +3,9 @@ package powerbi
 // pbiLib is an in-page helper library for Power BI on the web (app.powerbi.com,
 // app.fabric.microsoft.com): published apps and reports. It only reads the DOM,
 // except openNav, which clicks a page or report in the navigation pane the way a
-// user would. It never touches slicers, filters, exports or report settings.
+// user would. The slicer functions (slicers, sResolve, sState, sFind, sScroll,
+// sInput) only locate things; Go does the clicking and typing. It never touches
+// exports, report settings or the filter pane.
 //
 // It is an expression: Go evaluates `(pbiLib).method(args)`.
 //
@@ -274,6 +276,146 @@ const pbiLib = `(() => {
     return { type: t ? t.getAttribute('aria-label') : '', wells: ws, filters };
   }
 
+  // ---- slicers: list, dropdown, date/number range, button tiles -------------
+  // These only locate things and report points; Go does the (trusted) clicking
+  // and typing. A slicer change is view state: it is not saved with the report.
+  const SEL_CLS = /(^|[\s_-])(selected|isSelected|checked)($|[\s_-])/;
+  const popupEl = () => $$('.slicer-dropdown-popup, [class*=slicer-dropdown-popup]').filter(shown)[0] || null;
+  const centre = e => { const r = e.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; };
+
+  function slicerKind(v, type) {
+    if ($('[role=combobox], .slicer-dropdown-menu', v)) return 'dropdown';
+    if (type === 'advancedSlicerVisual' && $$('[role=button],[role=radio],[role=option]', v).some(e => e.getAttribute('aria-checked') != null || e.getAttribute('aria-pressed') != null || e.getAttribute('aria-selected') != null)) return 'buttons';
+    const ins = $$('input', v).filter(i => !/^(checkbox|radio|hidden)$/.test(i.type));
+    if (ins.length && !$('.slicerItemContainer', v)) {
+      return ins.some(i => /date/i.test(String(i.className) + (i.getAttribute('aria-label') || '')) || /\d+[\/.-]\d+[\/.-]\d+/.test(i.value)) ? 'date' : 'range';
+    }
+    return 'list';
+  }
+
+  // Slicers in reading order (the order "read" prints them), with the caption textbox beside each.
+  function slicerRaw() {
+    const raw = visuals().map(v => { const r = v.getBoundingClientRect();
+      return { v, type: typeOf(v), x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) }; })
+      .filter(o => o.type && o.w > 0 && o.h > 0);
+    const labels = raw.filter(o => o.type === 'textbox' && flat(o.v.innerText).length <= 40);
+    raw.sort((a, b) => Math.round(a.y / 24) - Math.round(b.y / 24) || a.x - b.x);
+    return raw.filter(o => /slicer/i.test(o.type)).map((o, i) => {
+      const lab = labels.filter(l => l.x + l.w <= o.x + 30 && Math.abs((l.y + l.h / 2) - (o.y + o.h / 2)) < 26)
+        .sort((a, b) => Math.abs(o.x - (a.x + a.w)) - Math.abs(o.x - (b.x + b.w)))[0];
+      const title = titleOf(o.v), label = lab ? flat(lab.v.innerText) : '';
+      return Object.assign(o, { index: i, title, label, name: label || title || ('slicer ' + i), kind: slicerKind(o.v, o.type) });
+    });
+  }
+
+  function itemsOf(s) {
+    const root = s.kind === 'dropdown' ? popupEl() : s.v;
+    if (!root) return [];
+    let els = s.kind === 'buttons'
+      ? $$('[role=button],[role=radio],[role=option]', root).filter(e => e.getAttribute('aria-checked') != null || e.getAttribute('aria-pressed') != null || e.getAttribute('aria-selected') != null)
+      : $$('.slicerItemContainer', root);
+    if (!els.length && s.kind !== 'buttons') els = $$('[role=option], [role=listitem]', root);
+    return els.filter(shown).map(e => {
+      const t = $('.slicerText', e);
+      const text = flat((t && (t.getAttribute('title') || t.innerText)) || e.innerText || e.getAttribute('aria-label') || '');
+      const on = ['aria-selected', 'aria-checked', 'aria-pressed'].some(a => e.getAttribute(a) === 'true') ||
+        !!$('.slicerCheckbox.selected, .checkbox.selected, [aria-checked=true]', e) || SEL_CLS.test(String(e.className));
+      return { e, text, selected: on, all: /^select all$/i.test(text), checkbox: !!$('.slicerCheckbox, .checkbox, input[type=checkbox]', e) };
+    }).filter(x => x.text);
+  }
+
+  function slicerSelected(s) {
+    if (s.kind === 'date' || s.kind === 'range') {
+      const v = $$('input', s.v).filter(i => !/^(checkbox|radio|hidden)$/.test(i.type)).map(i => i.value).filter(Boolean);
+      return v.length ? [v.join(' – ')] : [];
+    }
+    if (s.kind === 'dropdown') {
+      const cb = $('[role=combobox]', s.v) || $('.slicer-dropdown-menu', s.v);
+      const t = cb ? flat(cb.innerText) : '';
+      return t && !/^select( all)?$/i.test(t) ? [t] : [];
+    }
+    return itemsOf(s).filter(x => x.selected && !x.all).map(x => x.text);
+  }
+
+  function slicers() {
+    return slicerRaw().map(s => ({ index: s.index, name: s.name, title: s.title, label: s.label, kind: s.kind, type: s.type,
+      selected: slicerSelected(s), x: s.x, y: s.y, w: s.w, h: s.h }));
+  }
+
+  // Pick one slicer: by index, or by words in its caption/title (exact first, then contains).
+  function sPick(a) {
+    const all = slicerRaw();
+    let hit;
+    if (a.index != null) hit = all.filter(s => s.index === a.index);
+    else {
+      const t = norm(a.text), names = s => [s.label, s.title, s.name].map(norm).filter(Boolean);
+      hit = all.filter(s => names(s).includes(t));
+      if (!hit.length) hit = all.filter(s => names(s).some(n => n.includes(t)));
+    }
+    return { all, hit };
+  }
+  function sResolve(a) {
+    const { all, hit } = sPick(a);
+    if (hit.length !== 1) return { ok: false, error: hit.length ? 'ambiguous' : 'no match', candidates: (hit.length ? hit : all).map(s => s.index + '  ' + s.name + ' [' + s.kind + ']') };
+    const s = hit[0];
+    return { ok: true, slicer: { index: s.index, name: s.name, kind: s.kind, selected: slicerSelected(s) } };
+  }
+  const sGet = i => slicerRaw().find(s => s.index === i);
+
+  // The state of one slicer: dropdown popup open?, the header point to click to open it, and the
+  // controls (clear, search) it currently shows. Visible items carry points; off-screen ones none.
+  function sState(i) {
+    const s = sGet(i);
+    if (!s) return { ok: false };
+    s.v.scrollIntoView({ block: 'nearest' });
+    const head = $('[role=combobox], .slicer-dropdown-menu', s.v) || s.v;
+    const root = s.kind === 'dropdown' ? popupEl() : s.v;
+    const clear = $$('[aria-label="Clear selections"], [title="Clear selections"], .clear-filter, .clear-filters, [class*=clear-filter]', s.v.closest('visual-container') || s.v).find(shown);
+    const search = root && $$('input[type=text], input.searchInput, input[class*=search]', root).filter(shown)[0];
+    return { ok: true, kind: s.kind, open: s.kind !== 'dropdown' || !!root, head: centre(head), hover: centre(s.v),
+      clear: clear ? centre(clear) : null, search: search ? centre(search) : null,
+      items: itemsOf(s).map(x => Object.assign({ text: x.text, selected: x.selected, all: x.all, checkbox: x.checkbox }, centre(x.e))),
+      selected: slicerSelected(s) };
+  }
+
+  // Find one option by text (exact, then contains) among the rendered items; scrolls it into view.
+  function sFind(i, text) {
+    const s = sGet(i);
+    if (!s) return { ok: false, error: 'slicer not found' };
+    const its = itemsOf(s), t = norm(text);
+    let hit = its.filter(x => norm(x.text) === t);
+    if (!hit.length) hit = its.filter(x => norm(x.text).includes(t));
+    if (hit.length > 1) return { ok: false, ambiguous: true, candidates: hit.map(x => x.text) };
+    if (!hit.length) return { ok: false, seen: its.map(x => x.text) };
+    hit[0].e.scrollIntoView({ block: 'nearest' });
+    return { ok: true, text: hit[0].text, selected: hit[0].selected, checkbox: hit[0].checkbox, all: hit[0].all, ...centre(hit[0].e) };
+  }
+
+  // Scroll the slicer's list: "top" or one page "down". Returns false when it did not move.
+  function sScroll(i, how) {
+    const s = sGet(i);
+    if (!s) return false;
+    const root = s.kind === 'dropdown' ? popupEl() : s.v;
+    if (!root) return false;
+    const sc = [root, ...$$('*', root)].find(e => e.scrollHeight > e.clientHeight + 4 && /(auto|scroll)/.test(getComputedStyle(e).overflowY));
+    if (!sc) return false;
+    const before = sc.scrollTop;
+    sc.scrollTop = how === 'top' ? 0 : before + Math.max(40, sc.clientHeight - 20);
+    return sc.scrollTop !== before;
+  }
+
+  // Focus a range slicer's input (k = 0 first, 1 second) and select its text so typing replaces it.
+  function sInput(i, k) {
+    const s = sGet(i);
+    if (!s) return { ok: false };
+    const ins = $$('input', s.v).filter(x => !/^(checkbox|radio|hidden)$/.test(x.type) && shown(x));
+    const el = ins[k];
+    if (!el) return { ok: false, count: ins.length };
+    el.scrollIntoView({ block: 'nearest' });
+    el.focus(); el.select();
+    return { ok: true, count: ins.length, value: el.value, ...centre(el) };
+  }
+
   return { state, sig, nav, openNav, snapshot, mode, modeMenu, pickMode, ribbonTab, selectionPane, toggleSelection,
-    selItems, expandOne, selectItem, wells };
+    selItems, expandOne, selectItem, wells, slicers, sResolve, sState, sFind, sScroll, sInput };
 })()`

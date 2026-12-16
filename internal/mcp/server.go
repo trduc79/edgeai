@@ -365,9 +365,31 @@ func tools(run cmds.Runner, allowEval bool) []tool {
 				}
 				r.JSON = a.boolean("json")
 			})},
+		tool{"powerbi_slicers", "Power BI on the web: list the slicers of the open page with index, caption, kind (list, dropdown, buttons, date, range) and current selection. Read-only.",
+			schema(map[string]any{"tab": pTab}), pbi("slicers", func(a args, r *cmds.Request) {})},
+		tool{"powerbi_slicer", "Power BI on the web: read or change ONE slicer of the open page (filter, dropdown, date range, button tiles). " +
+			"action: values = list its options and which are selected; set = select exactly these values; add / remove = change the selection by these values; " +
+			"clear = remove the selection; range = date or number range slicer, values = [from, to] typed in the format the slicer shows (\"-\" keeps one side). " +
+			"Values are matched by text (exact, then contains) and a long list is scrolled to find them. It changes the view only (nothing is saved to the report), " +
+			"re-renders the page and returns the selection before and after. Then call powerbi_read for the updated numbers.",
+			schema(map[string]any{"slicer": desc(pStr, "Index from powerbi_slicers, or words of its caption"),
+				"action": desc(pStr, "values | set | add | remove | clear | range"),
+				"values": map[string]any{"type": "array", "items": pStr, "description": "Option texts (set/add/remove) or [from, to] (range)"},
+				"json":   desc(pBool, "Structured JSON instead of text"), "tab": pTab}, "slicer", "action"),
+			pbi("slicer", func(a args, r *cmds.Request) {
+				r.Args = append(r.Args, a.str("slicer"), a.str("action"))
+				if vs, ok := a["values"].([]any); ok {
+					for _, v := range vs {
+						if s, ok := v.(string); ok {
+							r.Args = append(r.Args, s)
+						}
+					}
+				}
+				r.JSON = a.boolean("json")
+			})},
 		tool{"powerbi_read", "Power BI on the web: read the open report page as text: notes, slicer selections (date range, currency, filters), KPI cards, tables, chart axes and data labels, filter pane. " +
 			"Give page (index or name from powerbi_pages) to open another page first, and report to switch report within the app. " +
-			"Never changes slicers or filters. Only visuals rendered on screen are read; use a screenshot to see the page itself. Waits for the report to render.",
+			"Read-only (use powerbi_slicer to change a slicer). Only visuals rendered on screen are read; use a screenshot to see the page itself. Waits for the report to render.",
 			schema(map[string]any{"page": desc(pStr, "Page index or name from powerbi_pages; omit to read the open page"),
 				"report": desc(pStr, "Report index or name from powerbi_pages to open first"), "json": desc(pBool, "Structured JSON instead of text"), "tab": pTab}),
 			pbi("read", func(a args, r *cmds.Request) {
@@ -446,7 +468,7 @@ func Serve(run cmds.Runner, in io.Reader, out io.Writer, allowEval bool) error {
 					"If a click is blocked by a pop-up, the error lists the pop-up's buttons as refs: dismiss it, then retry. " +
 					"Ask the user before submitting forms, purchases, messages or anything irreversible. " +
 					"To find or open a saved site use edge_bookmarks / edge_open_bookmark. " +
-					"For bookmarked Power BI reports use powerbi_bookmarks, powerbi_open, powerbi_pages and powerbi_read; they only read and never change slicers or filters. " +
+					"For bookmarked Power BI reports use powerbi_bookmarks, powerbi_open, powerbi_pages, powerbi_slicers and powerbi_read to read; powerbi_slicer changes one slicer (filter, dropdown, date range) and only the view, never the saved report." +
 					"For Outlook mail (outlook.cloud.microsoft/mail) use mail_folders, mail_list, mail_search and mail_read; they never send or change mail. mail_move moves a message: preview first, and move only after the user agrees. " +
 					"For Microsoft Teams use the teams_* tools (chats, read, search, find): they parse chats and messages directly.",
 			}, nil)

@@ -5,8 +5,9 @@ package powerbi
 // shows (slicer selections, cards, tables, chart labels, filters). Like the
 // Teams and Outlook helpers they drive the open tab the way a user would and
 // parse the DOM; they never read tokens, never call the Power BI REST API and
-// never change a slicer, filter, export or setting. The only clicks are on
-// the navigation pane (to open another page or report).
+// never export or change a setting or the filter pane. The clicks are on the
+// navigation pane (to open another page or report) and, in slicers.go, on
+// slicers (view state only, never saved).
 
 import (
 	"errors"

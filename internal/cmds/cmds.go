@@ -313,7 +313,7 @@ func runMail(b *browser.Browser, r Request) (any, error) {
 	return nil, fmt.Errorf("mail: unknown subcommand %q (status, open, folders, list, read, search, move, markread, markunread, flag, unflag)", sub)
 }
 
-// runPowerBI handles `powerbi <sub> [args]` (Power BI on the web helpers, read-only).
+// runPowerBI handles `powerbi <sub> [args]` (Power BI on the web helpers: read, plus slicer changes, which are view state only).
 func runPowerBI(b *browser.Browser, r Request) (any, error) {
 	pc := powerbi.New(b)
 	o := powerbi.PBIOpts{Tab: r.Tab, Profile: r.Profile, Report: r.Report, NewTab: r.NewTab, Email: b.LoginEmail(r.Email, r.Profile)}
@@ -342,6 +342,21 @@ func runPowerBI(b *browser.Browser, r Request) (any, error) {
 			return p, err
 		}
 		return p.Transcript(), nil
+	case "slicers":
+		l, err := pc.PowerBISlicers(o)
+		if err != nil || r.JSON {
+			return l, err
+		}
+		return l.Transcript(), nil
+	case "slicer": // slicer <index|name> <values|set|add|remove|clear|range> [values...]
+		if len(r.Args) < 3 {
+			return nil, errors.New("powerbi slicer: usage `powerbi slicer <index|name> <values|set|add|remove|clear|range> [value...]` (list slicers with `powerbi slicers`)")
+		}
+		s, err := pc.PowerBISlicer(o, r.Args[1], r.Args[2], r.Args[3:])
+		if err != nil || r.JSON {
+			return s, err
+		}
+		return s.Transcript(), nil
 	}
-	return nil, fmt.Errorf("powerbi: unknown subcommand %q (status, bookmarks, open, pages, read, fields)", sub)
+	return nil, fmt.Errorf("powerbi: unknown subcommand %q (status, bookmarks, open, pages, read, fields, slicers, slicer)", sub)
 }

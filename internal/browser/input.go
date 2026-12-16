@@ -11,11 +11,17 @@ var mouseButtons = map[string]int{"left": 1, "right": 2}
 
 // Mouse sends a real (trusted) mouse move and, when button is set, a click.
 func (b *Browser) Mouse(sid string, x, y float64, button string) error {
-	evs := []map[string]any{{"type": "mouseMoved", "x": x, "y": y}}
+	return b.MouseWith(sid, x, y, button, 0)
+}
+
+// MouseWith is Mouse with keyboard modifiers held (CDP bits: 1 Alt, 2 Ctrl, 4 Meta, 8 Shift),
+// e.g. a Ctrl+click to add an item to a Power BI slicer selection.
+func (b *Browser) MouseWith(sid string, x, y float64, button string, mods int) error {
+	evs := []map[string]any{{"type": "mouseMoved", "x": x, "y": y, "modifiers": mods}}
 	if button != "" {
 		evs = append(evs,
-			map[string]any{"type": "mousePressed", "x": x, "y": y, "button": button, "buttons": mouseButtons[button], "clickCount": 1},
-			map[string]any{"type": "mouseReleased", "x": x, "y": y, "button": button, "clickCount": 1})
+			map[string]any{"type": "mousePressed", "x": x, "y": y, "button": button, "buttons": mouseButtons[button], "clickCount": 1, "modifiers": mods},
+			map[string]any{"type": "mouseReleased", "x": x, "y": y, "button": button, "clickCount": 1, "modifiers": mods})
 	}
 	for _, ev := range evs {
 		if err := b.CallWatch(sid, "Input.dispatchMouseEvent", ev, nil); err != nil {

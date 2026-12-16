@@ -136,3 +136,46 @@ func TestIsPBILoginPage(t *testing.T) {
 		}
 	}
 }
+
+func TestSlicerTranscripts(t *testing.T) {
+	l := &PBISlicerList{Page: "Overview", Slicers: []PBISlicer{
+		{Index: 0, Name: "Trans. Date", Kind: "date", Selected: []string{"5/12/2026 – 5/15/2026"}},
+		{Index: 1, Name: "Gateway", Kind: "dropdown"},
+	}, Next: "n"}
+	out := l.Transcript()
+	for _, want := range []string{"Page: Overview", "0  Trans. Date [date]: 5/12/2026 – 5/15/2026", "1  Gateway [dropdown]: (nothing selected)"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("slicers transcript lacks %q:\n%s", want, out)
+		}
+	}
+	r := &PBISlicerResult{Slicer: PBISlicer{Name: "Gateway", Kind: "list", Selected: []string{"Nuvei"}}, Action: "set", Before: nil}
+	out = r.Transcript()
+	for _, want := range []string{"Gateway [list]", "was: (nothing selected)", "now: Nuvei"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("result transcript lacks %q:\n%s", want, out)
+		}
+	}
+	v := &PBISlicerResult{Slicer: PBISlicer{Name: "Gateway", Kind: "list"}, Action: "values",
+		Options: []PBISlicerOption{{"Nuvei", true}, {"Stripe", false}}}
+	if out = v.Transcript(); !strings.Contains(out, "* Nuvei") || !strings.Contains(out, "  Stripe") {
+		t.Errorf("values transcript wrong:\n%s", out)
+	}
+}
+
+func TestPowerBISlicerArgs(t *testing.T) {
+	c := &Client{}
+	for _, tc := range []struct {
+		slicer, action string
+		values         []string
+	}{
+		{"Gateway", "set", nil},
+		{"Gateway", "range", nil},
+		{"Gateway", "range", []string{"a", "b", "c"}},
+		{"Gateway", "frobnicate", nil},
+		{"", "clear", nil},
+	} {
+		if _, err := c.PowerBISlicer(PBIOpts{}, tc.slicer, tc.action, tc.values); err == nil {
+			t.Errorf("PowerBISlicer(%q, %q, %v) should fail before touching the browser", tc.slicer, tc.action, tc.values)
+		}
+	}
+}

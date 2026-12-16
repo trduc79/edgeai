@@ -96,7 +96,7 @@ Outlook mail on the web (outlook.cloud.microsoft/mail; never sends or deletes; "
                               move one message to a folder of this or another mailbox (names from
                               "mail folders"). Without --yes it only previews: nothing is moved
 
-Power BI on the web (app.powerbi.com; read-only, never changes slicers, filters or exports):
+Power BI on the web (app.powerbi.com; reads, and changes slicers: view state only, never saved; no exports):
   powerbi [status]            which Power BI tab is used, signed in, report and page open
   powerbi bookmarks [query]   your bookmarked Power BI pages (index, title, kind, folder)
   powerbi open <bookmark>     open a bookmarked page (index or words) or a Power BI URL in a new tab
@@ -105,6 +105,18 @@ Power BI on the web (app.powerbi.com; read-only, never changes slicers, filters 
   powerbi read [page]         the page as text: slicer selections, cards, tables, chart labels,
                               filters (--json). page = index or name from 'pages';
                               --report <index|name> switches report first. Waits for rendering
+  powerbi slicers             the page's slicers: index, caption, kind (list, dropdown, buttons,
+                              date, range) and current selection (--json)
+  powerbi slicer <index|name> values
+                              the options of a list/dropdown/button slicer and which are selected
+  powerbi slicer <index|name> set|add|remove <value>...
+                              select exactly these / add to / remove from the selection. Values match
+                              by text (exact, then contains); long lists are scrolled
+  powerbi slicer <index|name> clear
+                              remove the selection (needs the slicer's "Clear selections" button)
+  powerbi slicer <index|name> range <from> <to>
+                              date or number range slicer: type the values in the format the slicer
+                              shows (see 'slicers'); "-" keeps one side. Shows the selection before and after
   powerbi fields [page]       which fields (table and column or measure) each visual uses: its field
                               wells. Needs the Edit view, which reports inside an app do not have, so
                               for an app report it opens the workspace copy (groups/<ws>/reports/<id>)
