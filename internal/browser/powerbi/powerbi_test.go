@@ -445,28 +445,32 @@ func TestPickMeasures(t *testing.T) {
 
 func TestMeasureCacheShape(t *testing.T) {
 	t.Setenv("EDGEAI_STATE_DIR", t.TempDir())
-	in := measureCache{Measures: map[string]measureEntry{"Total": {Table: "Sales", DAX: "SUM(Sales[Amount])"}}}
+	// the same measure name in two tables must not collide
+	in := measureCache{Measures: map[string]map[string]measureEntry{
+		"Sales":   {"Total": {DAX: "SUM(Sales[Amount])"}},
+		"Returns": {"Total": {DAX: "SUM(Returns[Amount])"}},
+	}}
 	if err := cachePut("measures", "m1", "Demo", in); err != nil {
 		t.Fatal(err)
 	}
 	raw, _ := os.ReadFile(cachePath("measures", "m1"))
 	var f struct {
 		Data struct {
-			Measures map[string]struct{ Table, DAX string } `json:"measures"`
+			Measures map[string]map[string]struct{ DAX string } `json:"measures"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(raw, &f); err != nil || f.Data.Measures["Total"].Table != "Sales" || f.Data.Measures["Total"].DAX == "" {
-		t.Fatalf("stored shape is not data.measures.<name>.{table,dax}: %v\n%s", err, raw)
+	if err := json.Unmarshal(raw, &f); err != nil || f.Data.Measures["Sales"]["Total"].DAX == "" || f.Data.Measures["Returns"]["Total"].DAX == "" {
+		t.Fatalf("stored shape is not data.measures.<table>.<name>.dax: %v\n%s", err, raw)
 	}
 	var out measureCache
-	if _, ok := cacheGet("measures", "m1", &out); !ok || out.Measures["Total"].DAX != "SUM(Sales[Amount])" {
+	if _, ok := cacheGet("measures", "m1", &out); !ok || out.Measures["Returns"]["Total"].DAX != "SUM(Returns[Amount])" {
 		t.Fatalf("round trip failed: %+v", out)
 	}
 	// the older list shape is still read
 	old := `{"kind":"measures","key":"m2","savedAt":"2026-01-01T00:00:00Z","data":{"measures":[{"table":"Sales","name":"Old","dax":"1"}]}}`
 	os.WriteFile(cachePath("measures", "m2"), []byte(old), 0o600)
 	var o2 measureCache
-	if _, ok := cacheGet("measures", "m2", &o2); !ok || o2.Measures["Old"].Table != "Sales" {
+	if _, ok := cacheGet("measures", "m2", &o2); !ok || o2.Measures["Sales"]["Old"].DAX != "1" {
 		t.Fatalf("old list shape not read: %+v", o2)
 	}
 }
