@@ -298,8 +298,8 @@ func Connect(o cdp.Options) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Long timeout: a command may wait for page loads (or an Allow prompt after a reconnect).
-	return &Client{St: st, http: &http.Client{Timeout: 3 * time.Minute}}, nil
+	// Long timeout: a command may wait for page loads (or an Allow prompt after a reconnect), and a Power BI model or whole-report read takes minutes.
+	return &Client{St: st, http: &http.Client{Timeout: 20 * time.Minute}}, nil
 }
 
 // FindAny returns a client for any running, healthy session by scanning the
@@ -321,7 +321,7 @@ func FindAny(preferDesc string) (*Client, error) {
 		if err != nil {
 			continue
 		}
-		c := &Client{St: st, http: &http.Client{Timeout: 3 * time.Minute}}
+		c := &Client{St: st, http: &http.Client{Timeout: 20 * time.Minute}}
 		if preferDesc != "" && st.Target == preferDesc {
 			return c, nil
 		}

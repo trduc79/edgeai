@@ -68,7 +68,13 @@ const pbiLib = `(() => {
 
   // A report opened from its workspace (not inside an app) lists its pages as
   // role=tab items of a tablist labelled "Pages" (view mode).
-  const pageTabs = () => $$('[role=tablist][aria-label=Pages] [role=tab]').filter(e => e.getBoundingClientRect().width > 0);
+  // In the Edit view the page tabs sit in an unlabelled tablist at the bottom of the window.
+  const pageTabs = () => {
+    const l = $$('[role=tablist][aria-label=Pages] [role=tab]').filter(e => e.getBoundingClientRect().width > 0);
+    if (l.length) return l;
+    const bottom = $$('[role=tablist]').filter(t => !t.getAttribute('aria-label') && t.getBoundingClientRect().top > innerHeight * 0.8);
+    return bottom.length ? $$('[role=tab]', bottom[bottom.length - 1]).filter(e => e.getBoundingClientRect().width > 0) : [];
+  };
   const tabName = e => flat(e.innerText).replace(/\s+Selected$/, '');
 
   function nav() {
@@ -294,6 +300,13 @@ const pbiLib = `(() => {
   }
   const selList = () => $('.selection-pane-list');
   function selectionPane() { return { open: !!selList() && shown(selList()) }; }
+  // The "View semantic model" button of the Home ribbon (Go clicks it: it opens the model's Model view in a new tab).
+  function semModelBtn() {
+    const b = $('#viewSemanticModel') || $$('button').filter(shown).find(e => /View semantic model/i.test(e.getAttribute('aria-label') || e.innerText));
+    if (!b) return { found: false };
+    b.scrollIntoView({ block: 'nearest' });
+    return Object.assign({ found: true, disabled: !!b.disabled || b.getAttribute('aria-disabled') === 'true' }, centre(b));
+  }
   function toggleSelection() {
     const b = $$('button').filter(shown).find(e => e.getAttribute('aria-label') === 'Selection' || flat(e.innerText) === 'Selection');
     if (b) b.click();
@@ -589,5 +602,5 @@ const pbiLib = `(() => {
   }
 
   return { state, sig, nav, openNav, snapshot, mode, modeMenu, pickMode, ribbonTab, selectionPane, toggleSelection,
-    selItems, expandOne, selectItem, wells, tCells, tHPage, survey, slicers, sResolve, sState, sFind, sScroll, sInput, dList, dPick, dInfo, dData, overlayOpen, menuItems };
+    selItems, expandOne, selectItem, wells, semModelBtn, tCells, tHPage, survey, slicers, sResolve, sState, sFind, sScroll, sInput, dList, dPick, dInfo, dData, overlayOpen, menuItems };
 })()`

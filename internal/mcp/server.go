@@ -5,14 +5,17 @@ package mcp
 import (
 	"bufio"
 	"bytes"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"edgeai/internal/cmds"
 )
@@ -358,13 +361,33 @@ func tools(run cmds.Runner, allowEval bool) []tool {
 			schema(map[string]any{"tab": pTab}), pbi("pages", func(a args, r *cmds.Request) {})},
 		tool{"powerbi_fields", "Power BI on the web: show which fields each visual of the page uses (table and column or measure per field well: Rows, Values, Axis, ...), plus visual-level filters. " +
 			"Needs the Edit view; a report open inside an app has none, so for an app report this derives the workspace URL and opens that copy in a new tab itself (you need edit rights on it). " +
-			"It switches the report to Editing and back again; it never saves or changes anything. Takes up to a minute or two on a large page.",
-			schema(map[string]any{"page": desc(pStr, "Page index or name (view mode only); omit for the open page"), "json": desc(pBool, "Structured JSON instead of text"), "tab": pTab}),
+			"It switches the report to Editing and back again; it never saves or changes anything. Takes up to a minute or two on a large page. " +
+			"allPages = every page of the report in one run (several minutes) and a summary of which visuals use which table and column. " +
+			"SLOW: runs as a background job. If it is not finished in about 50 seconds you get NOT FINISHED YET and a job id: call powerbi_job with it until the result comes (do not restart it, do not give up). A result read before is cached and returns at once.",
+			schema(map[string]any{"page": desc(pStr, "Page index or name (view mode only); omit for the open page"), "allPages": desc(pBool, "Read every page of the report and add the fields-by-table summary"), "refresh": desc(pBool, "Read again instead of using the cache (the cache is keyed by report id)"),
+				"json": desc(pBool, "Structured JSON instead of text"), "tab": pTab}),
 			pbi("fields", func(a args, r *cmds.Request) {
 				if v := a.str("page"); v != "" {
 					r.Args = append(r.Args, v)
 				}
+				r.All = a.boolean("allPages")
+				r.Refresh = a.boolean("refresh")
 				r.JSON = a.boolean("json")
+			})},
+		tool{"powerbi_model", "Power BI on the web: the semantic model behind the open report: every table with its columns, measures and hierarchies, and the relationships between tables " +
+			"(which column of which table links to which, cardinality, filter direction, active or not). It clicks View semantic model in the report's Home ribbon (the report is switched to Editing and back; " +
+			"an app report uses its workspace copy, which needs edit rights), reads the model's read-only Model view in a new tab, and closes that tab. It signs in with the configured account if asked. " +
+			"Never saves or changes anything. Takes one to two minutes on a big model. Also works on a Model view tab that is already open. " +
+			"SLOW: runs as a background job. If it is not finished in about 50 seconds you get NOT FINISHED YET and a job id: call powerbi_job with it until the result comes (do not restart it, do not give up). A model read before is cached and returns at once.",
+			schema(map[string]any{"refresh": desc(pBool, "Read the model again instead of using the cache (keyed by model id, and by report id)"), "json": desc(pBool, "Structured JSON instead of text"), "tab": pTab}),
+			pbi("model", func(a args, r *cmds.Request) { r.JSON = a.boolean("json"); r.Refresh = a.boolean("refresh") })},
+		tool{"powerbi_cache", "Power BI on the web: list what powerbi_model and powerbi_fields have cached (semantic models by model id, report field mappings by report id, with when they were read), or clear entries. " +
+			"A cached model or field mapping is returned at once, with no browser steps; pass refresh to read again.",
+			schema(map[string]any{"clear": desc(pStr, "Omit to list. \"all\", or a model or report id, or part of a file name, to remove those entries")}),
+			pbi("cache", func(a args, r *cmds.Request) {
+				if v := a.str("clear"); v != "" {
+					r.Args = append(r.Args, "clear "+v)
+				}
 			})},
 		tool{"powerbi_slicers", "Power BI on the web: list the slicers of the open page with index, caption, kind (list, dropdown, buttons, date, range) and current selection. Read-only.",
 			schema(map[string]any{"tab": pTab}), pbi("slicers", func(a args, r *cmds.Request) {})},
@@ -445,7 +468,22 @@ func tools(run cmds.Runner, allowEval bool) []tool {
 
 // Serve runs the MCP server until stdin closes.
 func Serve(run cmds.Runner, in io.Reader, out io.Writer, allowEval bool) error {
-	ts := tools(run, allowEval)
+	session := newSessionOwner()
+	ts := tools(ownerRunner{Runner: run, owner: session}, allowEval)
+	jl := newJobList()
+	// a job gets its own owner name, and its requests hold the tabs they use until the job ends
+	mkTool := func(name, owner string) tool {
+		for _, x := range tools(ownerRunner{Runner: run, owner: owner, lease: true}, allowEval) {
+			if x.Name == name {
+				return x
+			}
+		}
+		return tool{Name: name, run: func(args) (any, error) { return nil, errors.New("unknown tool " + name) }}
+	}
+	ts = append(ts, tool{Name: "powerbi_job", Description: "Power BI on the web: collect the result of a slow read that did not finish in time (powerbi_model, powerbi_fields). " +
+		"Those return \"NOT FINISHED YET\" with a job id after about 50 seconds; call this with that id, again and again, until the result comes back (each call waits up to 50 seconds). " +
+		"Omit id for the latest job. Nothing is started or changed by this call.",
+		InputSchema: schema(map[string]any{"id": desc(pStr, "Job id from the NOT FINISHED YET message, e.g. j1; omit for the latest")})})
 	byName := map[string]tool{}
 	for _, t := range ts {
 		byName[t.Name] = t
@@ -521,6 +559,28 @@ func Serve(run cmds.Runner, in io.Reader, out io.Writer, allowEval bool) error {
 			if p.Arguments == nil {
 				p.Arguments = args{}
 			}
+			if t.Name == "powerbi_job" || longTools[t.Name] {
+				// Slow: handled off the read loop, so the server keeps answering (ping, other tools).
+				var meta struct {
+					Meta struct {
+						ProgressToken json.RawMessage `json:"progressToken"`
+					} `json:"_meta"`
+				}
+				_ = json.Unmarshal(m.Params, &meta)
+				go func(id json.RawMessage, t tool, a args, token json.RawMessage) {
+					send(id, runLong(jl, t, a, session, mkTool, func(elapsed time.Duration) {
+						if len(token) == 0 {
+							return
+						}
+						bs, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": "notifications/progress", "params": map[string]any{
+							"progressToken": json.RawMessage(token), "progress": int(elapsed.Seconds()), "message": "still reading (" + t.Name + "), " + elapsed.Round(time.Second).String()}})
+						wmu.Lock()
+						out.Write(append(bs, '\n'))
+						wmu.Unlock()
+					}), nil)
+				}(m.ID, t, p.Arguments, meta.Meta.ProgressToken)
+				continue
+			}
 			res, err := t.run(p.Arguments)
 			send(m.ID, toResult(res, err), nil)
 		default:
@@ -554,3 +614,45 @@ var Version = "dev"
 
 // Log writes to stderr (stdout is the protocol channel).
 func Log(format string, a ...any) { fmt.Fprintf(os.Stderr, format+"\n", a...) }
+
+// longTools are the tools that run as background jobs (see jobs.go).
+var longTools = map[string]bool{"powerbi_model": true, "powerbi_fields": true}
+
+// runLong starts (or, for powerbi_job, finds) a job and waits for it for one
+// jobWait; past that it answers "not finished yet, call powerbi_job".
+func runLong(jl *jobList, t tool, a args, session string, mk func(name, owner string) tool, tick func(time.Duration)) map[string]any {
+	var j *job
+	if t.Name == "powerbi_job" {
+		if j = jl.get(a.str("id")); j == nil {
+			return toResult(nil, errors.New("no such job: it may have been started before this server restarted. Start the read again (a finished read is cached, so it returns at once)"))
+		}
+	} else {
+		j, _ = jl.start(t.Name, jobKey(t.Name, a), session, func(owner string) (any, error) { return mk(t.Name, owner).run(a) })
+	}
+	if !j.wait(jobWait, tick) {
+		return j.pending()
+	}
+	return toResult(j.res, j.err)
+}
+
+// ownerRunner stamps every request with who is asking, so the browser layer can lease tabs to
+// owners. lease marks a background job: its requests hold every tab they use until they end.
+type ownerRunner struct {
+	cmds.Runner
+	owner string
+	lease bool
+}
+
+func (o ownerRunner) Run(r cmds.Request) (any, error) {
+	if r.Owner == "" {
+		r.Owner, r.Lease = o.owner, o.lease
+	}
+	return o.Runner.Run(r)
+}
+
+// newSessionOwner names this MCP session: process id plus a random tail, so two sessions never share an owner.
+func newSessionOwner() string {
+	var b [3]byte
+	_, _ = rand.Read(b[:])
+	return fmt.Sprintf("mcp-%d-%x", os.Getpid(), b)
+}

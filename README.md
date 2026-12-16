@@ -42,6 +42,9 @@ Everything below works from the CLI (`edgeai <command>`) and, where an MCP tool 
 | Drill down toggle | `powerbi drill <visual> mode on\|off` | The header's Drill down button |
 | Data points | `powerbi drill <visual> points` | Chart points, or a matrix's row headers |
 | Fields behind a visual | `powerbi fields [page]` | Needs the Edit view (opens the workspace copy of an app report); switches to Editing and back, never saves |
+| Fields behind every chart of the report | `powerbi fields --all` | Every page, then a "fields by table" summary: which visuals use which table and column. Saved in the cache by report id |
+| Semantic model | `powerbi model` | Every table with its columns, measures and hierarchies, and the relationships (from column to column, cardinality, filter direction, active). Clicks View semantic model (report switched to Editing and back; an app report uses its workspace copy), reads the read-only Model view in a new tab, closes it. Picks the configured account if Microsoft asks. Saved in the cache by model id |
+| Cache | `powerbi cache` · `powerbi cache clear <all\|id>` · `--refresh` (`-Z`) | `model` and `fields` are slow and rarely change, so a complete read is saved under `%LOCALAPPDATA%\edgeai\cache\powerbi` (names only, no data values). The next run answers from the file with no browser steps; `--refresh` reads again and overwrites |
 
 Not supported: the filter pane (it is read, not changed), relative-date and relative-time slicers, exports, saving a report, and changing report settings.
 
@@ -383,6 +386,11 @@ edgeai powerbi read "Rolling Weeks"   # open a page (index or name) and read it
 edgeai powerbi read --report 6 2      # switch report (index or name from `pages`), then page 2
 edgeai powerbi status                 # which tab, signed in, report, page, data updated
 edgeai powerbi fields                 # which fields (table + column/measure) each visual uses
+edgeai powerbi fields --all           # every page, plus which visuals use which table and column
+edgeai powerbi model                  # the semantic model: tables, columns, measures, relationships
+edgeai powerbi model --refresh        # ignore the cache and read it again (also: fields --refresh)
+edgeai powerbi cache                  # what is cached, and when it was read
+edgeai powerbi cache clear all        # or a model/report id
 edgeai powerbi slicers                # the page's slicers: index, caption, kind, current selection
 edgeai powerbi slicer 2 values        # options of slicer 2 (* = selected); scrolls long lists
 edgeai powerbi slicer Gateway set Nuvei Stripe   # select exactly these (text match: exact, then contains)
@@ -417,6 +425,13 @@ edgeai powerbi drill 4 up             # Drill up one level (also: next, expand, 
 **Layout notes.** Parsing uses the visual type class (`visual-pivotTable`, `visual-slicer`, ...) and ARIA roles, not generated class names, and the app navigation pane (`app-navigation-list`). Reports opened from their workspace list their pages in a `Pages` tab list; both layouts are supported by `pages` and `read`. MCP tools: `powerbi_bookmarks`, `powerbi_open`, `powerbi_pages`, `powerbi_read`, `powerbi_fields`, `powerbi_slicers`, `powerbi_slicer`, `powerbi_drill`. The Edge monitor extension cannot run these commands.
 
 Reports hold confidential company data. Point this only at reports you are allowed to process this way; see *Security and compliance*.
+
+## Long jobs, queue, tabs and windows (MCP)
+
+- `powerbi_model` and `powerbi_fields` can take minutes, so over MCP they run as **background jobs**. A call waits ~50 s (with progress notifications), then answers "NOT FINISHED YET" with a job id; the AI collects the result with `powerbi_job`. Asking again with the same arguments attaches to the running job.
+- **Queue:** at most `--jobs N` (env `EDGE_JOBS`, default 2) jobs run at once, counted across every edgeai process of the user. Others wait up to `--job-queue-timeout D` (env `EDGE_JOB_QUEUE_TIMEOUT`, default 10m), then fail without having started.
+- **Tab ownership:** a job holds each tab it uses (a lease file with a heartbeat, stale after 45 s); another session or job that tries the same tab is refused with who holds it. `edge_tabs` shows a `busy` field.
+- **Windows:** each MCP session and job opens its tabs in a window of its own. Idle extra windows close after `EDGEAI_WINDOW_IDLE` (default 5m) and one window always stays. `EDGEAI_SHARED_WINDOW=1` turns this off. Edge tab groups cannot be controlled over CDP, so separate windows are used instead.
 
 ## Bookmarks (favorites)
 

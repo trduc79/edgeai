@@ -23,22 +23,44 @@ import (
 
 // Browser holds one CDP connection plus per-tab sessions.
 type Browser struct {
-	Opts     cdp.Options
-	Timeout  time.Duration // per-command timeout
-	Endpoint string
-	Source   string
+	*core // the connection, shared by every view of it
+
+	Opts    cdp.Options
+	Timeout time.Duration // per-command timeout
 	// OnDialog answers JS dialogs opened by an action: "accept", "dismiss", or ""
 	// to leave them open for an explicit Dialog() call (needs a persistent
 	// connection, e.g. MCP mode: a new connection cannot see an older dialog).
 	OnDialog string
 
+	selected string // targetId: this view's default tab
+
+	// Owner names who is acting (an MCP session, a job); "" for a plain CLI call. Tabs are
+	// leased to owners (see lease.go). Isolate opens the tabs this view creates in a window
+	// of its own; Hold leases every tab it attaches to for as long as it lives (a job).
+	Owner   string
+	Label   string // what the owner is doing (shown to anyone who meets its tabs)
+	Isolate bool
+	Hold    bool
+}
+
+// core is the part of a Browser that all its views share: one CDP connection and its sessions.
+type core struct {
+	Endpoint string
+	Source   string
+
 	mu       sync.Mutex
 	conn     *cdp.Conn
 	sessions map[string]string // targetId -> sessionId
-	selected string            // targetId
 	ev       *events
-	enabled  map[string]bool // sessionId -> feedback domains enabled
-	pump     map[string]bool // sessionId -> page is hidden: force frames while waiting (Teams)
+	enabled  map[string]bool   // sessionId -> feedback domains enabled
+	pump     map[string]bool   // sessionId -> page is hidden: force frames while waiting (Teams)
+	leases   leaseBook
+
+	wins    []*winSlot          // the window pool (window.go)
+	winOf   map[string]*winSlot // owner -> its window
+	opened  map[string][]string // owner -> tabs it opened in its window
+	janitor bool
+	closed  bool
 }
 
 // Tab describes one open tab.
@@ -46,13 +68,33 @@ type Tab struct {
 	Index    int    `json:"index"`
 	ID       string `json:"id"`
 	Selected bool   `json:"selected"`
+	Busy     string `json:"busy,omitempty"` // leased to someone else: who and for what
 	Title    string `json:"title"`
 	URL      string `json:"url"`
 	targetID string
 }
 
+// View returns another handle on the same connection that acts as owner: it has its own
+// default tab and dialog setting, and the leases it takes are the owner's.
+func (b *Browser) View(owner string, isolate, hold bool) *Browser {
+	nb := &Browser{core: b.core, Opts: b.Opts, Timeout: b.Timeout, OnDialog: b.OnDialog, selected: b.selected,
+		Owner: owner, Isolate: isolate, Hold: hold}
+	if nb.selected == "" {
+		nb.selected = loadSelected()
+	}
+	return nb
+}
+
+// remember makes id this view's default tab; only a plain CLI call shares it through a file.
+func (b *Browser) remember(id string) {
+	b.selected = id
+	if b.Owner == "" {
+		saveSelected(id)
+	}
+}
+
 func New(o cdp.Options) *Browser {
-	return &Browser{Opts: o, Timeout: 30 * time.Second, sessions: map[string]string{}, ev: newEvents(), enabled: map[string]bool{}}
+	return &Browser{Opts: o, Timeout: 30 * time.Second, core: &core{sessions: map[string]string{}, ev: newEvents(), enabled: map[string]bool{}, winOf: map[string]*winSlot{}, opened: map[string][]string{}}}
 }
 
 func (b *Browser) ctx() (context.Context, context.CancelFunc) {
@@ -104,8 +146,10 @@ func (b *Browser) Connect() (*cdp.Conn, error) {
 
 // Close detaches. Edge and all tabs stay open.
 func (b *Browser) Close() {
+	b.leases.releaseAll()
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.closed = true
 	if b.conn != nil {
 		_ = b.conn.Close()
 		b.conn = nil
@@ -169,11 +213,16 @@ func (b *Browser) Tabs() ([]Tab, error) {
 		return nil, err
 	}
 	var tabs []Tab
+	leased := ActiveLeases()
 	for _, t := range r.TargetInfos {
 		if t.Type != "page" {
 			continue
 		}
-		tabs = append(tabs, Tab{Index: len(tabs), ID: ShortID(t.TargetID), Title: t.Title, URL: t.URL, targetID: t.TargetID})
+		tab := Tab{Index: len(tabs), ID: ShortID(t.TargetID), Title: t.Title, URL: t.URL, targetID: t.TargetID}
+		if li, ok := leased[tabKey(t.TargetID)]; ok && li.Owner != b.Owner {
+			tab.Busy = li.String() // someone else is driving it
+		}
+		tabs = append(tabs, tab)
 	}
 	sel := b.selectedIn(tabs)
 	for i := range tabs {
@@ -224,12 +273,14 @@ func ShortID(id string) string {
 
 func (b *Browser) selectedIn(tabs []Tab) string {
 	for _, t := range tabs {
-		if t.targetID == b.selected {
+		if t.targetID == b.selected && t.Busy == "" {
 			return t.targetID
 		}
 	}
-	if len(tabs) > 0 {
-		return tabs[0].targetID
+	for _, t := range tabs { // the default tab is gone or in use: any tab nobody else is driving
+		if t.Busy == "" {
+			return t.targetID
+		}
 	}
 	return ""
 }
@@ -302,6 +353,9 @@ func (b *Browser) CallT(sid, method string, params, out any, d time.Duration) er
 }
 
 func (b *Browser) Session(targetID string) (string, error) {
+	if err := b.checkTab(targetID); err != nil {
+		return "", err
+	}
 	b.mu.Lock()
 	s, ok := b.sessions[targetID]
 	b.mu.Unlock()
@@ -338,8 +392,7 @@ func (b *Browser) Select(tab string) (Tab, error) {
 		return Tab{}, err
 	}
 	_ = b.Call("", "Target.activateTarget", map[string]any{"targetId": id}, nil)
-	b.selected = id
-	saveSelected(id)
+	b.remember(id)
 	return b.tabInfo(id)
 }
 
@@ -361,15 +414,15 @@ func (b *Browser) NewTab(url string) (Tab, error) {
 	if url == "" {
 		url = "about:blank"
 	}
-	var r struct {
-		TargetID string `json:"targetId"`
-	}
-	if err := b.Call("", "Target.createTarget", map[string]any{"url": url}, &r); err != nil {
+	id, err := b.createTab(url) // in this owner's own window when the view isolates
+	if err != nil {
 		return Tab{}, err
 	}
-	b.selected = r.TargetID
-	saveSelected(r.TargetID)
-	sid, err := b.Session(r.TargetID)
+	if err := b.claim(id, b.Label); err != nil { // the tab belongs to whoever opened it
+		return Tab{}, err
+	}
+	b.remember(id)
+	sid, err := b.Session(id)
 	if err == nil {
 		if url != "about:blank" {
 			b.waitFresh(sid, 30*time.Second)
@@ -377,7 +430,7 @@ func (b *Browser) NewTab(url string) (Tab, error) {
 			b.waitLoad(sid, 5*time.Second)
 		}
 	}
-	return b.tabInfo(r.TargetID)
+	return b.tabInfo(id)
 }
 
 // CloseTab closes a tab.
@@ -390,9 +443,9 @@ func (b *Browser) CloseTab(tab string) (string, error) {
 		return "", err
 	}
 	if b.selected == id {
-		b.selected = ""
-		saveSelected("")
+		b.remember("")
 	}
+	b.leases.release(tabKey(id), b.Owner)
 	return ShortID(id), nil
 }
 

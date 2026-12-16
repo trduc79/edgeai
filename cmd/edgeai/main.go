@@ -136,6 +136,28 @@ Power BI on the web (app.powerbi.com; reads, and changes slicers: view state onl
                               wells. Needs the Edit view, which reports inside an app do not have, so
                               for an app report it opens the workspace copy (groups/<ws>/reports/<id>)
                               in a new tab. It switches that report to Editing and back; it never saves
+  powerbi fields --all        every page of the report, then a summary of which visuals use which table
+                              and column (can take several minutes)
+  --refresh (-Z)              powerbi model and fields: the result is cached (by model id and report id) and
+                              served from the cache next time with no browser steps; this reads again and
+                              overwrites. A read that hit its time limit is not cached
+  --jobs N, --job-queue-timeout D
+                              mcp: slow tools (powerbi model, fields) run as background jobs, at most N at
+                              once across all edgeai processes (env EDGE_JOBS, default 2); a job waits in a
+                              queue up to D (env EDGE_JOB_QUEUE_TIMEOUT, default 10m). Each MCP session and
+                              job gets a window of its own and holds the tabs it uses (others are refused);
+                              idle extra windows close after EDGEAI_WINDOW_IDLE (default 5m), one always
+                              stays. EDGEAI_SHARED_WINDOW=1 turns the window isolation off
+  powerbi cache [clear <all|id|text>]
+                              list what is cached (when read, what), or remove entries
+  powerbi model               the semantic model behind the report: tables with their columns, measures
+                              and hierarchies, and the relationships (which column of which table links
+                              to which, cardinality, filter direction, active). It clicks "View semantic
+                              model" in the Home ribbon (report switched to Editing and back; an app
+                              report uses its workspace copy), reads the read-only Model view in a new
+                              tab, and closes that tab. If Microsoft asks which account, it picks the
+                              --login-email one (default: the profile's account). Never saves. --json
+                              for the structured result. Also reads a Model view tab that is already open
   --login-email <email>       EDGE_LOGIN_EMAIL: for Teams, Outlook and Power BI. When the app lands on
                               Microsoft's "Pick an account" screen, click the tile of this account. Default:
                               the email the browser profile is signed in with (--profile / last used).
@@ -173,7 +195,7 @@ Short forms (-t 3 is --tab 3; a value goes in the next argument, or -t=3; -h is 
   Mail       -f --folder  -u --unread  -m --mailbox  -R --parent  -o --to  -B --to-mailbox
              -a --all  -y --yes
   Browser    -p --profile  -T --new-tab
-  Power BI   -r --report  -l --login-email  -i --index  -X --text
+  Power BI   -r --report  -l --login-email  -i --index  -X --text  -Z --refresh
 
 How Edge must be running (pick one):
   ATTACH: in your normal Edge open edge://inspect/#remote-debugging and tick
@@ -220,6 +242,8 @@ func main() {
 	asJSON := fs.Bool("json", false, "")
 	thread := fs.String("thread", "", "")
 	profile := fs.String("profile", os.Getenv("EDGE_PROFILE"), "")
+	jobs := fs.Int("jobs", 0, "")
+	jobQueue := fs.Duration("job-queue-timeout", 0, "")
 	newTab := fs.Bool("new-tab", false, "")
 	folder := fs.String("folder", "", "")
 	unread := fs.Bool("unread", false, "")
@@ -227,6 +251,7 @@ func main() {
 	toMailbox := fs.String("to-mailbox", "", "")
 	yes := fs.Bool("yes", false, "")
 	all := fs.Bool("all", false, "")
+	refresh := fs.Bool("refresh", false, "")
 	parent := fs.String("parent", "", "")
 	mailbox := fs.String("mailbox", "", "")
 	report := fs.String("report", "", "")
@@ -238,7 +263,7 @@ func main() {
 	// Allow flags anywhere: split argv into flags and positionals.
 	var flagArgs, pos []string
 	boolFlags := map[string]bool{"allow-eval": true, "submit": true, "append": true, "full": true, "force": true,
-		"main": true, "no-session": true, "foreground": true, "version": true, "help": true, "h": true, "json": true, "new-tab": true, "unread": true, "yes": true, "all": true}
+		"main": true, "no-session": true, "foreground": true, "version": true, "help": true, "h": true, "json": true, "new-tab": true, "unread": true, "yes": true, "all": true, "refresh": true}
 	// Short forms (-t 3 is --tab 3): aliases of the same value, so every flag type works.
 	for long, short := range shortFlags {
 		if f := fs.Lookup(long); f != nil {
@@ -296,7 +321,7 @@ func main() {
 	case "serve":
 		if *foreground {
 			b := browser.New(opts)
-			local := &cmds.Local{B: b, DefaultOnDialog: "leave"}
+			local := &cmds.Local{B: b, DefaultOnDialog: "leave", DefaultProfile: *profile, Isolate: os.Getenv("EDGEAI_SHARED_WINDOW") == ""}
 			srv := &daemon.Server{Runner: local, Idle: *idle, Key: key, Target: target, Version: version}
 			err := srv.Serve(func() error {
 				_, err := b.Version() // connect now: Edge shows its Allow prompt at this point
@@ -359,12 +384,13 @@ func main() {
 		if cmd == "mcp" {
 			def = "leave" // the MCP connection persists
 		}
-		run = &cmds.Local{B: browser.New(opts), DefaultOnDialog: def}
+		run = &cmds.Local{B: browser.New(opts), DefaultOnDialog: def, DefaultProfile: *profile, Isolate: cmd == "mcp" && os.Getenv("EDGEAI_SHARED_WINDOW") == ""}
 	}
 	defer run.Close()
 
 	if cmd == "mcp" {
 		mcp.Version = version
+		mcp.MaxJobs, mcp.QueueTimeout = *jobs, *jobQueue
 		mcp.Log("edgeai mcp: using %s", via)
 		if err := mcp.Serve(run, os.Stdin, os.Stdout, *allowEval); err != nil {
 			mcp.Log("mcp: %v", err)
@@ -376,7 +402,7 @@ func main() {
 	req := cmds.Request{Cmd: cmd, Args: rest, Tab: *tab, Force: *force, Submit: *submit, Append: *appendText,
 		Full: *full, Main: *mainOnly, Selector: *selector, Max: *maxChars, Limit: *limit, Chars: *chars, OnDialog: *onDialog,
 		Account: *account, Since: *since, Pages: *pages, Kind: *kind, Chats: *nChats, JSON: *asJSON, Thread: *thread,
-		Profile: *profile, NewTab: *newTab, Folder: *folder, Unread: *unread, Report: *report, Email: *loginEmail, Index: pointIndex, Text: *pointText, To: *moveTo, ToMailbox: *toMailbox, Yes: *yes, All: *all, Parent: *parent, Mailbox: *mailbox}
+		Profile: *profile, NewTab: *newTab, Folder: *folder, Unread: *unread, Report: *report, Email: *loginEmail, Index: pointIndex, Text: *pointText, To: *moveTo, ToMailbox: *toMailbox, Yes: *yes, All: *all, Refresh: *refresh, Parent: *parent, Mailbox: *mailbox}
 	switch cmd {
 	case "eval":
 		if *file != "" {
@@ -532,7 +558,7 @@ var shortFlags = map[string]string{
 	"account": "W", "since": "S", "pages": "G", "kind": "k", "chats": "n", "thread": "H",
 	"profile": "p", "new-tab": "T", "folder": "f", "unread": "u", "to": "o", "to-mailbox": "B",
 	"yes": "y", "all": "a", "parent": "R", "mailbox": "m", "report": "r", "login-email": "l",
-	"index": "i", "text": "X",
+	"index": "i", "text": "X", "refresh": "Z",
 }
 
 func isNumber(s string) bool {

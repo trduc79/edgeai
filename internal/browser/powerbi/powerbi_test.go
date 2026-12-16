@@ -307,3 +307,120 @@ func TestBuildGridMergesScrolledReads(t *testing.T) {
 		t.Fatalf("got %v %v", cols, rows)
 	}
 }
+
+func TestParseRelProps(t *testing.T) {
+	r, ok := parseRelProps([]string{"Properties", "Relationship", "Table", "FACT_MID_FEE", "Column", "MID_OP_ID", "Cardinality", "Many to one (*:1)",
+		"Table", "FACT_ACCOUNTING_SUMMARY_ALL", "Column", "OP_ID_1", "Make this relationship active", "Yes", "Cross-filter direction", "Single", "Apply changes", "Open relationship editor"})
+	if !ok || r.From.Table != "FACT_MID_FEE" || r.From.Column != "MID_OP_ID" || r.To.Table != "FACT_ACCOUNTING_SUMMARY_ALL" || r.To.Column != "OP_ID_1" ||
+		r.Cardinality != "Many to one (*:1)" || !r.Active || r.CrossFilter != "Single" {
+		t.Errorf("many to one: %+v ok=%v", r, ok)
+	}
+	r, ok = parseRelProps([]string{"Table", "A", "Column", "x", "Cardinality", "This relationship has cardinality Many-Many. This should only be used if ... Learn more",
+		"Table", "B", "Column", "y", "Make this relationship active", "No", "Cross-filter direction", "Both"})
+	if !ok || r.Cardinality != "Many to many (*:*)" || r.Active || r.CrossFilter != "Both" {
+		t.Errorf("many to many: %+v ok=%v", r, ok)
+	}
+	if _, ok = parseRelProps([]string{"Properties", "Cards", "Show related fields"}); ok {
+		t.Error("a pane that is not a relationship must not parse")
+	}
+}
+
+func TestBuildTable(t *testing.T) {
+	tb := buildTable(pbiTreeNode{ID: "table_DIM_DATE", Label: "Table DIM_DATE"}, []pbiTreeNode{
+		{ID: "measure_# Days Selected", Label: "Measure Field # Days Selected", Icon: "fluent_calculator"},
+		{ID: "hierarchy_Date Hierarchy", Label: "Hierarchy Field Date Hierarchy"},
+		{ID: "hierarchy_level_Year", Label: "Year"}, {ID: "hierarchy_level_Month", Label: "Month"},
+		{ID: "column_DATE_KEY", Label: "Identify Field DATE_KEY", Icon: "fluent_contact_card"},
+		{ID: "column_Rank", Label: " Rank", Icon: "fluent_table_column_brackets"},
+	})
+	if tb.Name != "DIM_DATE" || tb.Calculated || len(tb.Columns) != 2 || !tb.Columns[0].Key || !tb.Columns[1].Calculated ||
+		len(tb.Measures) != 1 || tb.Measures[0] != "# Days Selected" ||
+		len(tb.Hierarchies) != 1 || strings.Join(tb.Hierarchies[0].Levels, ">") != "Year>Month" {
+		t.Errorf("%+v", tb)
+	}
+	if c := buildTable(pbiTreeNode{ID: "table_DIM_MEASURES", Label: "Calculated Table DIM_MEASURES"}, nil); c.Name != "DIM_MEASURES" || !c.Calculated {
+		t.Errorf("calculated table: %+v", c)
+	}
+}
+
+func TestPBIUsage(t *testing.T) {
+	pages := []PBIFieldsPage{
+		{Page: "P1", Visuals: []PBIVisualFields{{Name: "Chart A", Type: "Clustered column chart", Wells: []PBIWell{{Well: "X-axis", Fields: []PBIFieldRef{{Name: "Date", Table: "DIM_DATE", Column: "DATE_KEY"}}}}}}},
+		{Page: "P2", Visuals: []PBIVisualFields{{Name: "Matrix", Wells: []PBIWell{{Well: "Rows", Fields: []PBIFieldRef{{Name: "Date", Table: "DIM_DATE", Column: "DATE_KEY"}, {Name: "X"}}}}}}},
+	}
+	u := pbiUsage(pages, true)
+	if len(u) != 1 || u[0].Table != "DIM_DATE" || len(u[0].Columns) != 1 || len(u[0].Columns[0].Visuals) != 2 ||
+		u[0].Columns[0].Visuals[0] != "P1 / Chart A [Clustered column chart] (X-axis)" || u[0].Columns[0].Visuals[1] != "P2 / Matrix (Rows)" {
+		t.Errorf("%+v", u)
+	}
+}
+
+func TestCacheIDs(t *testing.T) {
+	const id = "17e97186-4e4f-445e-a181-b79b1af626c1"
+	for _, u := range []string{
+		"https://app.powerbi.com/groups/me/apps/eec69a65-08f8-43ac-aa22-70d900274cfa/reports/" + strings.ToUpper(id) + "/ReportSection1?ctid=x",
+		"https://app.powerbi.com/groups/6701949d-33a0-46bd-a465-f290bfdb725e/reports/" + id,
+	} {
+		if got := ReportID(u); got != id {
+			t.Errorf("ReportID(%q) = %q", u, got)
+		}
+	}
+	if got := ModelID("https://app.powerbi.com/groups/6701949d-33a0-46bd-a465-f290bfdb725e/modeling/4fca98c0-10a3-42b4-bb35-d4a4cfe279b7/modelView?ctid=x"); got != "4fca98c0-10a3-42b4-bb35-d4a4cfe279b7" {
+		t.Errorf("ModelID = %q", got)
+	}
+	if ReportID("https://app.powerbi.com/browse/recent") != "" || ModelID("https://app.powerbi.com/groups/me/reports/"+id) != "" {
+		t.Error("ids must not be invented")
+	}
+	if pageScope("Overview 1/3") != pageScope("  overview 1/3 ") || pageScope("a") == pageScope("b") {
+		t.Error("pageScope")
+	}
+}
+
+func TestCacheRoundTrip(t *testing.T) {
+	t.Setenv("EDGEAI_STATE_DIR", t.TempDir())
+	var none PBIModel
+	if _, ok := cacheGet("model", "m1", &none); ok {
+		t.Fatal("empty cache must miss")
+	}
+	m := PBIModel{Model: "Sales", ModelID: "m1", Tables: []PBIModelTable{{Name: "DIM_DATE", Columns: []PBIModelColumn{{Name: "DATE_KEY", Key: true}}}},
+		Relationships: []PBIRelationship{{From: PBIRelEnd{"FACT", "D"}, To: PBIRelEnd{"DIM_DATE", "DATE_KEY"}, Cardinality: "Many to one (*:1)", Active: true}}}
+	if err := cachePut("model", "m1", "Sales", m); err != nil {
+		t.Fatal(err)
+	}
+	got := loadCachedModel("m1")
+	if got == nil || got.CachedAt == "" || len(got.Tables) != 1 || !got.Tables[0].Columns[0].Key || got.Relationships[0].To.Table != "DIM_DATE" {
+		t.Fatalf("%+v", got)
+	}
+	if loadCachedModel("other") != nil || loadCachedModel("") != nil {
+		t.Error("another model must miss")
+	}
+
+	// the open page is served from a saved all-pages read
+	all := PBIFields{Report: "R", Pages: []PBIFieldsPage{
+		{Page: "P1", Visuals: []PBIVisualFields{{Name: "A", Wells: []PBIWell{{Well: "Rows", Fields: []PBIFieldRef{{Name: "d", Table: "DIM_DATE", Column: "DATE_KEY"}}}}}}},
+		{Page: "P2", Visuals: []PBIVisualFields{{Name: "B"}}}}}
+	if err := cachePut("fields", "r1-all", "R", all); err != nil {
+		t.Fatal(err)
+	}
+	f := loadCachedFields("r1", pageScope("P1"), "P1")
+	if f == nil || f.Page != "P1" || len(f.Visuals) != 1 || len(f.Usage) != 1 || f.CachedAt == "" {
+		t.Fatalf("%+v", f)
+	}
+	if loadCachedFields("r1", pageScope("P9"), "P9") != nil {
+		t.Error("a page that was not read must miss")
+	}
+
+	l, err := PowerBICache("")
+	if err != nil || len(l["entries"].([]CacheEntry)) != 2 {
+		t.Fatalf("%v %v", l, err)
+	}
+	if _, err = PowerBICache("nothing-like-this"); err == nil {
+		t.Error("clearing nothing must say so")
+	}
+	if l, err = PowerBICache("m1"); err != nil || l["removed"] != 1 || loadCachedModel("m1") != nil {
+		t.Errorf("clear one: %v %v", l, err)
+	}
+	if l, err = PowerBICache("all"); err != nil || len(l["entries"].([]CacheEntry)) != 0 {
+		t.Errorf("clear all: %v %v", l, err)
+	}
+}

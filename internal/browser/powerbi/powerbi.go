@@ -266,6 +266,8 @@ type PBIOpts struct {
 	Report  string // read: open this report of the app first (index or text)
 	NewTab  bool   // open: always a new tab (the default unless Tab is set)
 	Email   string // work account to pick on Microsoft's "Pick an account" screen (EDGE_LOGIN_EMAIL)
+	AllPages   bool   // fields: every page of the report, not only the open one
+	Refresh    bool   // model, fields: read again instead of using the cache, and overwrite it
 	PointIndex string // drill down: the data point by its index (from `drill <visual> points`)
 	PointText  string // drill down: the data point by words in its series and label
 }
@@ -296,7 +298,7 @@ func (b *Client) pbiTab(o PBIOpts) (sid, id string, st pbiState, err error) {
 		var pick *browser.Tab
 		for i, t := range tabs {
 			k := PowerBIKind(t.URL)
-			if k == "" {
+			if k == "" || t.Busy != "" { // not Power BI, or another owner is driving it
 				continue
 			}
 			// Prefer the selected tab, then a report over a list page.
@@ -306,6 +308,11 @@ func (b *Client) pbiTab(o PBIOpts) (sid, id string, st pbiState, err error) {
 			}
 		}
 		if pick == nil {
+			for _, t := range tabs {
+				if PowerBIKind(t.URL) != "" && t.Busy != "" {
+					return "", "", st, fmt.Errorf("every open Power BI tab is in use by someone else (tab %s: %s). Wait for it to finish, or open the report in a tab of your own with `powerbi open`", t.ID, t.Busy)
+				}
+			}
 			return "", "", st, errors.New("no Power BI tab is open. Open a bookmarked report with `edgeai powerbi open <bookmark>` (list them with `powerbi bookmarks`), sign in once, then retry")
 		}
 		id = pick.TargetID()

@@ -52,6 +52,7 @@ type Request struct {
 	Mailbox   string `json:"mailbox,omitempty"`   // mail: mailbox (email) whose folder section to open; default the first below Favorites
 	Parent    string `json:"parent,omitempty"`    // mail mkfolder: parent folder (empty = top level)
 	All       bool   `json:"all,omitempty"`       // mail folders: expand collapsed folders first
+	Refresh   bool   `json:"refresh,omitempty"`   // powerbi model/fields: read again instead of using the cache
 	To        string `json:"to,omitempty"`        // mail move: destination folder
 	ToMailbox string `json:"toMailbox,omitempty"` // mail move: destination mailbox (when the folder name is in several)
 	Yes       bool   `json:"yes,omitempty"`       // mail move: really move; without it only a preview
@@ -61,6 +62,11 @@ type Request struct {
 	Email  string `json:"loginEmail,omitempty"` // powerbi: account to pick on the Microsoft account picker
 	Index  string `json:"index,omitempty"`      // powerbi drill down: the data point by index (never read as text)
 	Text   string `json:"text,omitempty"`       // powerbi drill down: the data point by words (never read as an index)
+
+	// who is asking (set by the MCP server and the session; "" for the CLI). An owner's tabs are leased to it
+	// so nobody else drives them; Lease makes the request hold every tab it uses until it ends (a background job).
+	Owner string `json:"owner,omitempty"`
+	Lease bool   `json:"lease,omitempty"`
 }
 
 // Image is a binary (PNG) result.
@@ -72,20 +78,55 @@ type Runner interface {
 	Close()
 }
 
-// Local runs requests against a Browser in this process. It serialises
-// requests, because one CDP connection serves them all.
+// Local runs requests against a Browser in this process. Requests of one owner are
+// serialised (they drive one tab at a time); requests of different owners run at the
+// same time, each through its own view of the one CDP connection, so a background job
+// does not hold up the session that started it.
 type Local struct {
 	B  *browser.Browser
-	mu sync.Mutex
+	mu sync.Mutex // guards the maps below
 	// DefaultOnDialog applies when a request does not say (CLI: dismiss; session/MCP: leave).
 	DefaultOnDialog string
+	// DefaultProfile is the Edge profile folder a request without one uses (the global --profile / EDGE_PROFILE).
+	DefaultProfile string
+	// Isolate opens the tabs of owned requests (MCP sessions, jobs) in windows of their own.
+	Isolate bool
+
+	base  sync.Mutex // requests without an owner (the CLI)
+	locks map[string]*sync.Mutex
+	views map[string]*browser.Browser
 }
 
 func (l *Local) Close() { l.B.Close() }
 
-func (l *Local) Run(r Request) (any, error) {
+// view returns the owner's view of the browser and the lock that serialises its requests.
+func (l *Local) view(r Request) (*browser.Browser, *sync.Mutex) {
+	if r.Owner == "" {
+		return l.B, &l.base
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.locks == nil {
+		l.locks, l.views = map[string]*sync.Mutex{}, map[string]*browser.Browser{}
+	}
+	if l.locks[r.Owner] == nil {
+		l.locks[r.Owner] = &sync.Mutex{}
+	}
+	v := l.views[r.Owner]
+	if v == nil {
+		v = l.B.View(r.Owner, l.Isolate, r.Lease)
+		l.views[r.Owner] = v
+	}
+	return v, l.locks[r.Owner]
+}
+
+func (l *Local) Run(r Request) (any, error) {
+	if r.Profile == "" {
+		r.Profile = l.DefaultProfile
+	}
+	v, mu := l.view(r)
+	mu.Lock()
+	defer mu.Unlock()
 	od := r.OnDialog
 	if od == "" {
 		od = l.DefaultOnDialog
@@ -93,8 +134,18 @@ func (l *Local) Run(r Request) (any, error) {
 	if od == "leave" {
 		od = ""
 	}
-	l.B.OnDialog = od
-	return Run(l.B, r)
+	v.OnDialog = od
+	v.Label = strings.TrimSpace(r.Cmd + " " + arg(r, 0))
+	if r.Lease { // a job: it holds every tab it uses until it is done, then gives them and its window back
+		defer func() {
+			v.ReleaseAll()
+			l.mu.Lock()
+			delete(l.views, r.Owner)
+			delete(l.locks, r.Owner)
+			l.mu.Unlock()
+		}()
+	}
+	return Run(v, r)
 }
 
 func arg(r Request, i int) string {
@@ -318,7 +369,7 @@ func runMail(b *browser.Browser, r Request) (any, error) {
 // runPowerBI handles `powerbi <sub> [args]` (Power BI on the web helpers: read, plus slicer changes, which are view state only).
 func runPowerBI(b *browser.Browser, r Request) (any, error) {
 	pc := powerbi.New(b)
-	o := powerbi.PBIOpts{Tab: r.Tab, Profile: r.Profile, Report: r.Report, NewTab: r.NewTab, Email: b.LoginEmail(r.Email, r.Profile), PointIndex: r.Index, PointText: r.Text}
+	o := powerbi.PBIOpts{Tab: r.Tab, Profile: r.Profile, Report: r.Report, NewTab: r.NewTab, AllPages: r.All, Refresh: r.Refresh, Email: b.LoginEmail(r.Email, r.Profile), PointIndex: r.Index, PointText: r.Text}
 	sub, rest := arg(r, 0), ""
 	if len(r.Args) > 1 {
 		rest = strings.Join(r.Args[1:], " ")
@@ -332,6 +383,21 @@ func runPowerBI(b *browser.Browser, r Request) (any, error) {
 		return pc.PowerBIOpen(o, rest)
 	case "pages", "reports":
 		return pc.PowerBIPages(o)
+	case "cache": // cache [clear <all|id|text>]: what `model` and `fields` have saved
+		clear := ""
+		if f := strings.Fields(rest); len(f) > 0 {
+			if f[0] != "clear" || len(f) < 2 {
+				return nil, errors.New("powerbi cache: usage `powerbi cache` (list) or `powerbi cache clear <all|model/report id|text>`")
+			}
+			clear = f[1]
+		}
+		return powerbi.PowerBICache(clear)
+	case "model": // the semantic model behind the report: tables, columns, measures, relationships
+		m, err := pc.PowerBIModel(o)
+		if err != nil || r.JSON {
+			return m, err
+		}
+		return m.Transcript(), nil
 	case "fields":
 		f, err := pc.PowerBIFields(o, rest)
 		if err != nil || r.JSON {
@@ -376,5 +442,5 @@ func runPowerBI(b *browser.Browser, r Request) (any, error) {
 		}
 		return s.Transcript(), nil
 	}
-	return nil, fmt.Errorf("powerbi: unknown subcommand %q (status, bookmarks, open, pages, read, fields, slicers, slicer, drill)", sub)
+	return nil, fmt.Errorf("powerbi: unknown subcommand %q (status, bookmarks, open, pages, read, fields, model, cache, slicers, slicer, drill)", sub)
 }
