@@ -1,4 +1,4 @@
-package browser
+package outlook
 
 // Outlook on the web: changing a message in place (read/unread, flag). Both use
 // the quick-action buttons that Outlook shows on a hovered list row, so the
@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"edgeai/internal/browser"
 )
 
 // MailActOpts is shared by the in-place message actions.
@@ -20,7 +22,7 @@ type MailActOpts struct {
 
 // mailTarget resolves the message an action is about. Rows of the Drafts folder
 // are refused: touching one opens it for editing and Outlook may re-save it.
-func (b *Browser) mailTarget(o MailOpts, spec string) (sid, folder, id string, row MailRow, st mailState, err error) {
+func (b *Client) mailTarget(o MailOpts, spec string) (sid, folder, id string, row MailRow, st mailState, err error) {
 	if strings.TrimSpace(spec) == "" {
 		err = errors.New("say which message (index or id from `mail list`, or words from the sender or subject)")
 		return
@@ -47,7 +49,7 @@ func (b *Browser) mailTarget(o MailOpts, spec string) (sid, folder, id string, r
 		Row   MailRow
 		Error string
 	}
-	if err = b.mailCall(sid, "describeRow("+jsArg(id)+")", &r); err != nil {
+	if err = b.mailCall(sid, "describeRow("+browser.JSArg(id)+")", &r); err != nil {
 		return
 	}
 	if !r.OK {
@@ -64,7 +66,7 @@ func mailBrief(r MailRow) map[string]any {
 
 // mailRowButtonClick hovers the row and clicks its quick-action button whose label
 // matches re (real mouse). It reports the label it clicked.
-func (b *Browser) mailRowButtonClick(sid, id string, re *regexp.Regexp) (string, error) {
+func (b *Client) mailRowButtonClick(sid, id string, re *regexp.Regexp) (string, error) {
 	var seen []string
 	for try := 0; try < 6; try++ {
 		if _, err := b.mailHoverRow(sid, id); err != nil {
@@ -79,7 +81,7 @@ func (b *Browser) mailRowButtonClick(sid, id string, re *regexp.Regexp) (string,
 				X, Y  float64
 			}
 		}
-		if err := b.mailCall(sid, "rowButtons("+jsArg(id)+")", &r); err != nil {
+		if err := b.mailCall(sid, "rowButtons("+browser.JSArg(id)+")", &r); err != nil {
 			return "", err
 		}
 		if !r.OK {
@@ -89,35 +91,35 @@ func (b *Browser) mailRowButtonClick(sid, id string, re *regexp.Regexp) (string,
 		for _, bt := range r.Buttons {
 			seen = append(seen, bt.Label)
 			if bt.Shown && re.MatchString(bt.Label) {
-				return bt.Label, b.mouse(sid, bt.X, bt.Y, "left")
+				return bt.Label, b.Mouse(sid, bt.X, bt.Y, "left")
 			}
 		}
-		b.tick(sid, 300*time.Millisecond)
+		b.Tick(sid, 300*time.Millisecond)
 	}
 	return "", fmt.Errorf("the row has no visible %s button (buttons: %s)", re, strings.Join(seen, " | "))
 }
 
 // mailRowState re-reads the row after an action, waiting until ok(row) holds.
-func (b *Browser) mailRowState(sid, id string, ok func(MailRow) bool) (MailRow, bool) {
+func (b *Client) mailRowState(sid, id string, ok func(MailRow) bool) (MailRow, bool) {
 	var last MailRow
 	for i := 0; i < 15; i++ {
 		var r struct {
 			OK  bool
 			Row MailRow
 		}
-		if b.mailCall(sid, "describeRow("+jsArg(id)+")", &r) == nil && r.OK {
+		if b.mailCall(sid, "describeRow("+browser.JSArg(id)+")", &r) == nil && r.OK {
 			last = r.Row
 			if ok(last) {
 				return last, true
 			}
 		}
-		b.tick(sid, 300*time.Millisecond)
+		b.Tick(sid, 300*time.Millisecond)
 	}
 	return last, false
 }
 
 // MailMark marks a message read or unread (read = true: read).
-func (b *Browser) MailMark(o MailOpts, spec string, read bool, a MailActOpts) (map[string]any, error) {
+func (b *Client) MailMark(o MailOpts, spec string, read bool, a MailActOpts) (map[string]any, error) {
 	sid, folder, id, row, st, err := b.mailTarget(o, spec)
 	if err != nil {
 		return nil, err
@@ -146,7 +148,7 @@ func (b *Browser) MailMark(o MailOpts, spec string, read bool, a MailActOpts) (m
 }
 
 // MailFlag flags or unflags a message.
-func (b *Browser) MailFlag(o MailOpts, spec string, flag bool, a MailActOpts) (map[string]any, error) {
+func (b *Client) MailFlag(o MailOpts, spec string, flag bool, a MailActOpts) (map[string]any, error) {
 	sid, folder, id, row, st, err := b.mailTarget(o, spec)
 	if err != nil {
 		return nil, err

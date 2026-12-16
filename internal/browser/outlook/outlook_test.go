@@ -1,4 +1,4 @@
-package browser
+package outlook
 
 import (
 	"strings"

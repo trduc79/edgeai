@@ -3,7 +3,7 @@ package browser
 // Microsoft sign-in (login.microsoftonline.com, login.live.com, ...) is the
 // same screen for Teams, Outlook, Power BI and every other Microsoft 365 app, so
 // the handling lives here and each app's "wait until the app has loaded" loop
-// calls msLoginStep.
+// calls LoginStep.
 //
 // What it does: tell whether the tab is on a sign-in page, and, when a login
 // email is configured (--login-email / EDGE_LOGIN_EMAIL) and the page is the
@@ -52,8 +52,8 @@ const msLoginLib = `(() => {
   return { pickAccount, loginKind };
 })()`
 
-// isMicrosoftLoginHost reports whether host is a Microsoft sign-in host.
-func isMicrosoftLoginHost(host string) bool {
+// IsMicrosoftLoginHost reports whether host is a Microsoft sign-in host.
+func IsMicrosoftLoginHost(host string) bool {
 	h := strings.ToLower(host)
 	switch {
 	case h == "login.microsoftonline.com", h == "login.microsoft.com", h == "login.live.com", h == "login.windows.net",
@@ -63,20 +63,20 @@ func isMicrosoftLoginHost(host string) bool {
 	return false
 }
 
-// msLogin tracks one app's wait for sign-in.
-type msLogin struct {
+// MSLogin tracks one app's wait for sign-in.
+type MSLogin struct {
 	App   string // "Power BI", "Teams", "Outlook": for the message
 	Email string // work account to pick on the account picker; "" = never pick
 	picks int
 	since time.Time // when the tab came to rest on a sign-in page
 }
 
-// msLoginError asks the user to sign in. Nothing was typed or entered.
-func msLoginError(app, tabID, host string) error {
+// LoginError asks the user to sign in. Nothing was typed or entered.
+func LoginError(app, tabID, host string) error {
 	return fmt.Errorf("SIGN-IN NEEDED: %s is showing a Microsoft sign-in page (%s) in tab %s. Nothing was typed or entered. "+
 		"Please sign in there yourself with your OR work account (this browser profile only needs it once), then run the command again. "+
 		"To have the account tile picked for you next time, set EDGE_LOGIN_EMAIL (or pass --login-email) to that account's email",
-		app, host, shortID(tabID))
+		app, host, ShortID(tabID))
 }
 
 // msLoginNeedsYou is the error for a sign-in step only the user can do, usually
@@ -95,15 +95,15 @@ func msLoginNeedsYou(app, tabID, email, kind string, picked bool) error {
 		subject = "After " + who + " was picked, Microsoft"
 	}
 	return fmt.Errorf("SIGN-IN NEEDED: %s %s in tab %s (for %s). Nothing was typed or entered. "+
-		"Please complete it there yourself, then run the command again", subject, what, shortID(tabID), app)
+		"Please complete it there yourself, then run the command again", subject, what, ShortID(tabID), app)
 }
 
-// msLoginStep is called on each poll of an app's wait loop. onLogin says the tab
+// LoginStep is called on each poll of an app's wait loop. onLogin says the tab
 // is on a sign-in page. It returns clicked=true after picking the configured
 // account (poll again), or an error once the tab has stayed on the sign-in page
 // long enough that it needs a person. An already signed-in profile passes
 // through the sign-in host for a moment and comes back, hence the grace period.
-func (b *Browser) msLoginStep(sid, tabID, host string, onLogin bool, l *msLogin) (clicked bool, err error) {
+func (b *Browser) LoginStep(sid, tabID, host string, onLogin bool, l *MSLogin) (clicked bool, err error) {
 	if !onLogin {
 		l.since = time.Time{}
 		return false, nil
@@ -113,22 +113,22 @@ func (b *Browser) msLoginStep(sid, tabID, host string, onLogin bool, l *msLogin)
 			Clicked bool
 			Reason  string
 		}
-		if e := b.eval(sid, "("+msLoginLib+").pickAccount("+jsArg(l.Email)+")", &r); e == nil {
+		if e := b.EvalIn(sid, "("+msLoginLib+").pickAccount("+JSArg(l.Email)+")", &r); e == nil {
 			if r.Clicked {
 				l.picks++
 				l.since = time.Time{}
-				b.tick(sid, 2*time.Second)
+				b.Tick(sid, 2*time.Second)
 				return true, nil
 			}
 			if r.Reason == "not listed" {
 				return false, fmt.Errorf("SIGN-IN NEEDED: the Microsoft account picker in tab %s does not offer %s. Nothing was clicked. "+
-					"Please sign in there yourself with that account, then run the command again", shortID(tabID), l.Email)
+					"Please sign in there yourself with that account, then run the command again", ShortID(tabID), l.Email)
 			}
 		}
 	}
 	// A password or MFA prompt always needs the person: hand back at once.
 	var k struct{ Kind string }
-	if e := b.eval(sid, "("+msLoginLib+").loginKind()", &k); e == nil && (k.Kind == "password" || k.Kind == "verify") {
+	if e := b.EvalIn(sid, "("+msLoginLib+").loginKind()", &k); e == nil && (k.Kind == "password" || k.Kind == "verify") {
 		return false, msLoginNeedsYou(l.App, tabID, l.Email, k.Kind, l.picks > 0)
 	}
 	if l.since.IsZero() {
@@ -137,7 +137,7 @@ func (b *Browser) msLoginStep(sid, tabID, host string, onLogin bool, l *msLogin)
 		if l.picks > 0 {
 			return false, msLoginNeedsYou(l.App, tabID, l.Email, "other", true)
 		}
-		return false, msLoginError(l.App, tabID, host)
+		return false, LoginError(l.App, tabID, host)
 	}
 	return false, nil
 }

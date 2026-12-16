@@ -1,4 +1,4 @@
-package browser
+package powerbi
 
 // pbiLib is an in-page helper library for Power BI on the web (app.powerbi.com,
 // app.fabric.microsoft.com): published apps and reports. It only reads the DOM,

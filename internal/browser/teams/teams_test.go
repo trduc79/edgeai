@@ -1,9 +1,8 @@
-package browser
+package teams
 
 import (
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestTeamsFlavor(t *testing.T) {
@@ -20,26 +19,6 @@ func TestTeamsFlavor(t *testing.T) {
 	}
 }
 
-func TestParseSince(t *testing.T) {
-	d, err := ParseSince("2025-01-31")
-	if err != nil || d.Format("2006-01-02 15:04") != "2025-01-31 00:00" || d.Location() != time.Local {
-		t.Errorf("date: %v %v", d, err)
-	}
-	if d, err := ParseSince("2025-01-31T09:30"); err != nil || d.Hour() != 9 || d.Minute() != 30 {
-		t.Errorf("date+time: %v %v", d, err)
-	}
-	r, err := ParseSince("7d")
-	if err != nil || time.Since(r) < 7*24*time.Hour-time.Minute || time.Since(r) > 7*24*time.Hour+time.Minute {
-		t.Errorf("7d: %v %v", r, err)
-	}
-	if z, err := ParseSince(""); err != nil || !z.IsZero() {
-		t.Errorf("empty: %v %v", z, err)
-	}
-	if _, err := ParseSince("last tuesday"); err == nil {
-		t.Error("expected an error for an unknown format")
-	}
-}
-
 func TestCleanLegacy(t *testing.T) {
 	photo := `<URIObject uri="https://api.asm.skype.com/v1/objects/0-x" type="Picture.1" width="1">To view this shared photo, go to: <a href="https://login.skype.com/x">https://login.skype.com/x</a><OriginalName v="image.png"></OriginalName></URIObject>`
 	if got := cleanLegacy(photo); got != "[shared picture: image.png]" {
@@ -53,12 +32,6 @@ func TestCleanLegacy(t *testing.T) {
 		if got := cleanLegacy(plain); got != plain {
 			t.Errorf("plain text changed: %q -> %q", plain, got)
 		}
-	}
-}
-
-func TestFoldText(t *testing.T) {
-	if foldText("Cám  ƠN em") != "cam on em" || foldText("Đào Võ") != "dao vo" {
-		t.Errorf("fold: %q %q", foldText("Cám  ƠN em"), foldText("Đào Võ"))
 	}
 }
 

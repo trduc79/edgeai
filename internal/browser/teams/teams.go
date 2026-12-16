@@ -1,4 +1,4 @@
-package browser
+package teams
 
 // Microsoft Teams web helpers: list chats, read a chat's history, search, and a
 // client-side "find" across recent chats. They drive the Teams tab the way a
@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"edgeai/internal/browser"
 )
 
 // Teams web entry points.
@@ -132,32 +134,10 @@ type TeamsOpts struct {
 	Email   string // work account to pick on Microsoft's "Pick an account" screen (EDGE_LOGIN_EMAIL)
 }
 
-// ParseSince accepts 2025-01-31, 2025-01-31T10:00, RFC 3339, or a relative age
-// such as 12h, 7d, 2w.
-func ParseSince(s string) (time.Time, error) {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return time.Time{}, nil
-	}
-	if m := regexp.MustCompile(`^(\d+)\s*([hdw])$`).FindStringSubmatch(strings.ToLower(s)); m != nil {
-		n, _ := strconv.Atoi(m[1])
-		unit := map[string]time.Duration{"h": time.Hour, "d": 24 * time.Hour, "w": 7 * 24 * time.Hour}[m[2]]
-		return time.Now().Add(-time.Duration(n) * unit), nil
-	}
-	for _, f := range []string{time.RFC3339, "2006-01-02T15:04", "2006-01-02 15:04", "2006-01-02"} {
-		if t, err := time.ParseInLocation(f, s, time.Local); err == nil {
-			return t, nil
-		}
-	}
-	return time.Time{}, fmt.Errorf("--since %q: use a date (2025-01-31), a date and time (2025-01-31T09:00) or an age (12h, 7d, 2w)", s)
-}
-
 // teamsCall runs a method of the in-page library.
-func (b *Browser) teamsCall(sid, call string, out any) error {
-	return b.eval(sid, "("+teamsLib+")."+call, out)
+func (b *Client) teamsCall(sid, call string, out any) error {
+	return b.EvalIn(sid, "("+teamsLib+")."+call, out)
 }
-
-func jsArg(v any) string { j, _ := json.Marshal(v); return string(j) }
 
 type teamsState struct {
 	Flavor, Host, URL, View, PageTitle, Open, User string
@@ -165,9 +145,9 @@ type teamsState struct {
 }
 
 // teamsTab finds the Teams tab, attaches to it and waits until the app is ready.
-func (b *Browser) teamsTab(o TeamsOpts) (sid, id string, st teamsState, err error) {
+func (b *Client) teamsTab(o TeamsOpts) (sid, id string, st teamsState, err error) {
 	if o.Tab != "" {
-		sid, id, err = b.on(o.Tab)
+		sid, id, err = b.On(o.Tab)
 		if err != nil {
 			return
 		}
@@ -176,7 +156,7 @@ func (b *Browser) teamsTab(o TeamsOpts) (sid, id string, st teamsState, err erro
 		if e != nil {
 			return "", "", st, e
 		}
-		var cands []Tab
+		var cands []browser.Tab
 		for _, t := range tabs {
 			f := TeamsFlavor(t.URL)
 			if f != "" && (o.Account == "" || o.Account == f) {
@@ -197,23 +177,23 @@ func (b *Browser) teamsTab(o TeamsOpts) (sid, id string, st teamsState, err erro
 				pick = t
 			}
 		}
-		id = pick.targetID
-		if sid, err = b.session(id); err != nil {
+		id = pick.TargetID()
+		if sid, err = b.Session(id); err != nil {
 			return
 		}
 	}
-	if err = b.teamsVisible(sid, id); err != nil {
+	if err = b.Visible(sid, id); err != nil {
 		return
 	}
 	deadline := time.Now().Add(45 * time.Second)
-	login := &msLogin{App: "Teams", Email: o.Email}
+	login := &browser.MSLogin{App: "Teams", Email: o.Email}
 	for {
 		err = b.teamsCall(sid, "state()", &st)
 		if err == nil && st.SignedIn {
 			return
 		}
 		if err == nil {
-			clicked, e := b.msLoginStep(sid, id, st.Host, isMicrosoftLoginHost(st.Host), login)
+			clicked, e := b.LoginStep(sid, id, st.Host, browser.IsMicrosoftLoginHost(st.Host), login)
 			if e != nil {
 				return "", "", st, e
 			}
@@ -230,82 +210,12 @@ func (b *Browser) teamsTab(o TeamsOpts) (sid, id string, st teamsState, err erro
 			}
 			return "", "", st, errors.New("Teams did not finish loading in 45s (no app rail found). Check the tab with `edgeai screenshot`")
 		}
-		b.tick(sid, 500*time.Millisecond)
-	}
-}
-
-// teamsVisible brings the Teams tab to the front. Teams does not render chat
-// switches or older history while its page is hidden (a background tab, a
-// minimized window, or a window covered by others), so this restores a
-// minimized window and reports when the page still is not visible.
-func (b *Browser) teamsVisible(sid, id string) error {
-	visible := func() bool {
-		var v string
-		return b.eval(sid, "document.visibilityState", &v) == nil && v == "visible"
-	}
-	if visible() {
-		return nil
-	}
-	_ = b.call("", "Target.activateTarget", map[string]any{"targetId": id}, nil)
-	_ = b.call(sid, "Page.bringToFront", nil, nil)
-	var w struct {
-		WindowID int `json:"windowId"`
-		Bounds   struct {
-			WindowState string `json:"windowState"`
-		} `json:"bounds"`
-	}
-	if b.call("", "Browser.getWindowForTarget", map[string]any{"targetId": id}, &w) == nil && w.Bounds.WindowState == "minimized" {
-		_ = b.call("", "Browser.setWindowBounds", map[string]any{"windowId": w.WindowID, "bounds": map[string]any{"windowState": "normal"}}, nil)
-		_ = b.call(sid, "Page.bringToFront", nil, nil)
-	}
-	for i := 0; i < 10; i++ {
-		if visible() {
-			b.setPump(sid, false)
-			return nil
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-	// Still hidden: the window is covered by others (Windows does not let a
-	// background process raise it). Edge then renders no frames, so Teams'
-	// updates stall. Waits pump frames instead (see tick).
-	b.setPump(sid, true)
-	return nil
-}
-
-func (b *Browser) setPump(sid string, on bool) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.pump == nil {
-		b.pump = map[string]bool{}
-	}
-	b.pump[sid] = on
-}
-
-// tick waits d. For a hidden page it meanwhile forces rendering: a screenshot
-// makes Edge produce a frame (running requestAnimationFrame and pending
-// renders) even for a covered window. A 1x1 clip keeps that cheap.
-func (b *Browser) tick(sid string, d time.Duration) {
-	b.mu.Lock()
-	on := b.pump[sid]
-	b.mu.Unlock()
-	if !on {
-		time.Sleep(d)
-		return
-	}
-	end := time.Now().Add(d)
-	shot := map[string]any{"format": "jpeg", "quality": 1, "clip": map[string]any{"x": 0, "y": 0, "width": 1, "height": 1, "scale": 1}}
-	for {
-		_ = b.callT(sid, "Page.captureScreenshot", shot, nil, 3*time.Second)
-		left := time.Until(end)
-		if left <= 0 {
-			return
-		}
-		time.Sleep(min(left, 100*time.Millisecond))
+		b.Tick(sid, 500*time.Millisecond)
 	}
 }
 
 // TeamsOpen opens a Teams tab ("personal" or "work") and waits for it to load.
-func (b *Browser) TeamsOpen(account string) (map[string]any, error) {
+func (b *Client) TeamsOpen(account string) (map[string]any, error) {
 	u := map[string]string{"personal": TeamsPersonalURL, "work": TeamsWorkURL}[account]
 	if u == "" {
 		return nil, errors.New("teams open: say personal (teams.live.com) or work (teams.cloud.microsoft)")
@@ -322,12 +232,12 @@ func (b *Browser) TeamsOpen(account string) (map[string]any, error) {
 }
 
 // TeamsStatus reports which Teams tab is used and its state.
-func (b *Browser) TeamsStatus(o TeamsOpts) (map[string]any, error) {
+func (b *Client) TeamsStatus(o TeamsOpts) (map[string]any, error) {
 	_, id, st, err := b.teamsTab(o)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"tab": shortID(id), "account": st.Flavor, "host": st.Host,
+	return map[string]any{"tab": browser.ShortID(id), "account": st.Flavor, "host": st.Host,
 		"view": st.View, "openChat": st.Open, "signedIn": st.SignedIn}, nil
 }
 
@@ -337,7 +247,7 @@ type chatsResult struct {
 }
 
 // showChats switches Teams to the Chat view and waits for the list.
-func (b *Browser) teamsShowChats(sid string) error {
+func (b *Client) teamsShowChats(sid string) error {
 	for i := 0; i < 40; i++ {
 		var r struct {
 			Clicked bool
@@ -352,14 +262,14 @@ func (b *Browser) teamsShowChats(sid string) error {
 		if !r.Clicked {
 			return nil
 		}
-		b.tick(sid, 500*time.Millisecond)
+		b.Tick(sid, 500*time.Millisecond)
 	}
 	return errors.New("the Teams chat list did not appear")
 }
 
 // teamsChatList returns at least want chats when the list has that many,
 // scrolling the list to load more.
-func (b *Browser) teamsChatList(sid string, want int, filter string, deadline time.Time) (chatsResult, error) {
+func (b *Client) teamsChatList(sid string, want int, filter string, deadline time.Time) (chatsResult, error) {
 	var r chatsResult
 	if err := b.teamsShowChats(sid); err != nil {
 		return r, err
@@ -371,9 +281,9 @@ func (b *Browser) teamsChatList(sid string, want int, filter string, deadline ti
 			if err := b.teamsCall(sid, "growChats()", nil); err != nil {
 				return r, err
 			}
-			b.tick(sid, 900*time.Millisecond)
+			b.Tick(sid, 900*time.Millisecond)
 		}
-		if err := b.teamsCall(sid, fmt.Sprintf("chats(0, %s)", jsArg(filter)), &r); err != nil {
+		if err := b.teamsCall(sid, fmt.Sprintf("chats(0, %s)", browser.JSArg(filter)), &r); err != nil {
 			return r, err
 		}
 		if len(r.Items) >= want || time.Now().After(deadline) {
@@ -395,7 +305,7 @@ func (b *Browser) teamsChatList(sid string, want int, filter string, deadline ti
 }
 
 // TeamsChats lists chats (most recent first). filter matches title or last message.
-func (b *Browser) TeamsChats(o TeamsOpts, filter string) (map[string]any, error) {
+func (b *Client) TeamsChats(o TeamsOpts, filter string) (map[string]any, error) {
 	sid, _, st, err := b.teamsTab(o)
 	if err != nil {
 		return nil, err
@@ -419,7 +329,7 @@ var reConvID = regexp.MustCompile(`^\d+:\S+$`)
 
 // teamsOpenChat opens the chat named by spec (index, conversation id, or a
 // name) and waits until its messages are shown.
-func (b *Browser) teamsOpenChat(sid, spec string, deadline time.Time) (TeamsChat, []string, error) {
+func (b *Client) teamsOpenChat(sid, spec string, deadline time.Time) (TeamsChat, []string, error) {
 	var arg map[string]any
 	switch n, err := strconv.Atoi(spec); {
 	case err == nil && n >= 0 && len(spec) <= 4:
@@ -440,7 +350,7 @@ func (b *Browser) teamsOpenChat(sid, spec string, deadline time.Time) (TeamsChat
 	}
 	grow := 0
 	for {
-		if err := b.teamsCall(sid, "open("+jsArg(arg)+")", &r); err != nil {
+		if err := b.teamsCall(sid, "open("+browser.JSArg(arg)+")", &r); err != nil {
 			return TeamsChat{}, nil, err
 		}
 		if r.Found {
@@ -451,7 +361,7 @@ func (b *Browser) teamsOpenChat(sid, spec string, deadline time.Time) (TeamsChat
 		if err := b.teamsCall(sid, "growChats()", nil); err != nil {
 			return TeamsChat{}, nil, err
 		}
-		b.tick(sid, 900*time.Millisecond)
+		b.Tick(sid, 900*time.Millisecond)
 		if err := b.teamsCall(sid, "chats(1, '')", &c); err != nil {
 			return TeamsChat{}, nil, err
 		}
@@ -481,7 +391,7 @@ func (b *Browser) teamsOpenChat(sid, spec string, deadline time.Time) (TeamsChat
 		if time.Since(start) > 20*time.Second {
 			return r.Chat, warn, fmt.Errorf("Teams did not switch to chat %q (id %s) within 20s", r.Chat.Title, r.Chat.ID)
 		}
-		b.tick(sid, 400*time.Millisecond)
+		b.Tick(sid, 400*time.Millisecond)
 		var m struct {
 			OpenID   string
 			Thread   bool
@@ -494,7 +404,7 @@ func (b *Browser) teamsOpenChat(sid, spec string, deadline time.Time) (TeamsChat
 			if !clicked && time.Since(start) > 4*time.Second {
 				clicked = true
 				target := fmt.Sprintf(`[id="title-chat-list-item_%s"]`, r.Chat.ID)
-				if _, err := b.Click(b.idOf(sid), target, false); err != nil {
+				if _, err := b.Click(b.IDOf(sid), target, false); err != nil {
 					return r.Chat, warn, fmt.Errorf("could not open chat %q: %w", r.Chat.Title, err)
 				}
 			}
@@ -510,18 +420,6 @@ func (b *Browser) teamsOpenChat(sid, spec string, deadline time.Time) (TeamsChat
 	}
 }
 
-// idOf returns the target id of an attached session.
-func (b *Browser) idOf(sid string) string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	for t, s := range b.sessions {
-		if s == sid {
-			return t
-		}
-	}
-	return ""
-}
-
 type paneState struct {
 	Title    string
 	Messages []TeamsMessage
@@ -533,7 +431,7 @@ type paneState struct {
 // teamsLoad collects messages of the open chat, scrolling up for older ones
 // until it has want messages, reaches since, has done pages extra loads, hits
 // the start of the conversation, or the deadline passes.
-func (b *Browser) teamsLoad(sid string, want int, since time.Time, pages int, deadline time.Time) (title string, msgs []TeamsMessage, complete bool, err error) {
+func (b *Client) teamsLoad(sid string, want int, since time.Time, pages int, deadline time.Time) (title string, msgs []TeamsMessage, complete bool, err error) {
 	byID := map[string]TeamsMessage{}
 	collect := func() (paneState, error) {
 		var p paneState
@@ -581,7 +479,7 @@ func (b *Browser) teamsLoad(sid string, want int, since time.Time, pages int, de
 		// progress bar, but only ~1s when nothing is loading.
 		grew := false
 		for w := 0; w < 24 && !grew; w++ {
-			b.tick(sid, 250*time.Millisecond)
+			b.Tick(sid, 250*time.Millisecond)
 			if p, err = collect(); err != nil {
 				return title, nil, false, err
 			}
@@ -625,14 +523,14 @@ func (b *Browser) teamsLoad(sid string, want int, since time.Time, pages int, de
 
 // teamsOpenThread shows the whole thread of channel post mid, scrolling the
 // channel up to find the post if it is not loaded.
-func (b *Browser) teamsOpenThread(sid, mid string, deadline time.Time) error {
+func (b *Client) teamsOpenThread(sid, mid string, deadline time.Time) error {
 	if !regexp.MustCompile(`^\d+$`).MatchString(mid) {
 		return fmt.Errorf("--thread wants a post id (a number from the post's \"id\"), got %q", mid)
 	}
 	misses := 0
 	for {
 		var r struct{ OK, Already, Found bool }
-		if err := b.teamsCall(sid, "openThread("+jsArg(mid)+")", &r); err != nil {
+		if err := b.teamsCall(sid, "openThread("+browser.JSArg(mid)+")", &r); err != nil {
 			return err
 		}
 		if r.Already {
@@ -650,16 +548,16 @@ func (b *Browser) teamsOpenThread(sid, mid string, deadline time.Time) error {
 		if err := b.teamsCall(sid, "older()", nil); err != nil {
 			return err
 		}
-		b.tick(sid, 700*time.Millisecond)
+		b.Tick(sid, 700*time.Millisecond)
 	}
 	for wait := time.Now().Add(15 * time.Second); time.Now().Before(wait); {
-		b.tick(sid, 300*time.Millisecond)
+		b.Tick(sid, 300*time.Millisecond)
 		var m struct{ Thread bool }
 		if err := b.teamsCall(sid, "messages()", &m); err != nil {
 			return err
 		}
 		if m.Thread {
-			b.tick(sid, 600*time.Millisecond)
+			b.Tick(sid, 600*time.Millisecond)
 			return nil
 		}
 	}
@@ -668,7 +566,7 @@ func (b *Browser) teamsOpenThread(sid, mid string, deadline time.Time) error {
 
 // TeamsRead returns messages of a chat: chat = index | conversation id | name,
 // or "" for the chat that is open now.
-func (b *Browser) TeamsRead(o TeamsOpts, chat string) (*TeamsChatLog, error) {
+func (b *Client) TeamsRead(o TeamsOpts, chat string) (*TeamsChatLog, error) {
 	sid, _, st, err := b.teamsTab(o)
 	if err != nil {
 		return nil, err
@@ -804,7 +702,7 @@ func (l *TeamsChatLog) Transcript() string {
 			author = "?"
 		}
 		if m.Event {
-			fmt.Fprintf(&s, "[%s] * %s\n", clock, oneLine(m.Text, 300))
+			fmt.Fprintf(&s, "[%s] * %s\n", clock, browser.OneLine(m.Text, 300))
 			continue
 		}
 		fmt.Fprintf(&s, "[%s] %s: ", clock, author)
@@ -817,7 +715,7 @@ func (l *TeamsChatLog) Transcript() string {
 		}
 		s.WriteString("\n")
 		if q := m.ReplyTo; q != nil {
-			fmt.Fprintf(&s, "    ↳ replying to %s (%s): %s\n", q.Author, q.Time, oneLine(q.Text, 200))
+			fmt.Fprintf(&s, "    ↳ replying to %s (%s): %s\n", q.Author, q.Time, browser.OneLine(q.Text, 200))
 		}
 		if len(m.Files) > 0 {
 			s.WriteString("    files: " + strings.Join(m.Files, ", ") + "\n")
@@ -851,7 +749,7 @@ func (l *TeamsChatLog) threads(s *strings.Builder) {
 	}
 	line := func(m TeamsMessage, indent string) {
 		if m.Event {
-			fmt.Fprintf(s, "%s[%s] * %s\n", indent, localTime(m.t()), oneLine(m.Text, 300))
+			fmt.Fprintf(s, "%s[%s] * %s\n", indent, localTime(m.t()), browser.OneLine(m.Text, 300))
 			return
 		}
 		fmt.Fprintf(s, "%s[%s] %s: ", indent, localTime(m.t()), orUnknown(m.Author))
@@ -864,7 +762,7 @@ func (l *TeamsChatLog) threads(s *strings.Builder) {
 		}
 		s.WriteString("\n")
 		if q := m.ReplyTo; q != nil {
-			fmt.Fprintf(s, "%s    ↳ quoting %s (%s): %s\n", indent, q.Author, q.Time, oneLine(q.Text, 200))
+			fmt.Fprintf(s, "%s    ↳ quoting %s (%s): %s\n", indent, q.Author, q.Time, browser.OneLine(q.Text, 200))
 		}
 		if len(m.Files) > 0 {
 			s.WriteString(indent + "    files: " + strings.Join(m.Files, ", ") + "\n")
@@ -903,14 +801,6 @@ func orUnknown(s string) string {
 	return s
 }
 
-func oneLine(s string, n int) string {
-	s = strings.Join(strings.Fields(s), " ")
-	if r := []rune(s); len(r) > n {
-		return string(r[:n]) + "…"
-	}
-	return s
-}
-
 type searchState struct {
 	InSearch, NoResults, Busy, HasNext bool
 	Query, FirstCard                   string
@@ -922,12 +812,12 @@ type searchState struct {
 }
 
 // waitSearch waits until search results (or "no results") are shown and stable.
-func (b *Browser) waitSearch(sid, prevFirst string, deadline time.Time) (searchState, error) {
+func (b *Client) waitSearch(sid, prevFirst string, deadline time.Time) (searchState, error) {
 	var st searchState
 	lastSig, same := "", 0
 	start := time.Now()
 	for time.Now().Before(deadline) {
-		b.tick(sid, 500*time.Millisecond)
+		b.Tick(sid, 500*time.Millisecond)
 		if err := b.teamsCall(sid, "searchState()", &st); err != nil {
 			return st, err
 		}
@@ -954,7 +844,7 @@ func (b *Browser) waitSearch(sid, prevFirst string, deadline time.Time) (searchS
 
 // TeamsSearch runs a search in the Teams search box and returns the results of
 // one results tab (kind: messages, people, files, ... default messages).
-func (b *Browser) TeamsSearch(o TeamsOpts, query string) (map[string]any, error) {
+func (b *Client) TeamsSearch(o TeamsOpts, query string) (map[string]any, error) {
 	if strings.TrimSpace(query) == "" {
 		return nil, errors.New("teams search: give a search query")
 	}
@@ -997,14 +887,14 @@ func (b *Browser) TeamsSearch(o TeamsOpts, query string) (map[string]any, error)
 			Already bool
 			Tabs    []string
 		}
-		if err := b.teamsCall(sid, "searchTab("+jsArg(kind)+")", &r); err != nil {
+		if err := b.teamsCall(sid, "searchTab("+browser.JSArg(kind)+")", &r); err != nil {
 			return nil, err
 		}
 		if !r.OK {
 			return nil, fmt.Errorf("no %q results tab; this Teams offers: %s", kind, strings.Join(tabs, ", "))
 		}
 		if !r.Already {
-			b.tick(sid, 800*time.Millisecond)
+			b.Tick(sid, 800*time.Millisecond)
 			if ss, err = b.waitSearch(sid, ss.FirstCard, deadline); err != nil {
 				return nil, err
 			}
@@ -1061,8 +951,8 @@ type TeamsFindHit struct {
 // TeamsFind scans the most recent chats (their loaded history) for text,
 // ignoring case and accents. Slower than search, but sees every message the
 // page can load, which the server-side search index may not.
-func (b *Browser) TeamsFind(o TeamsOpts, text string) (map[string]any, error) {
-	q := foldText(text)
+func (b *Client) TeamsFind(o TeamsOpts, text string) (map[string]any, error) {
+	q := browser.FoldText(text)
 	if q == "" {
 		return nil, errors.New("teams find: give the text to look for")
 	}
@@ -1111,8 +1001,8 @@ func (b *Browser) TeamsFind(o TeamsOpts, text string) (map[string]any, error) {
 			n++
 			h := TeamsFindHit{Chat: c.Title, ChatID: c.ID, Time: localTime(m.t()), Author: m.Author, Text: m.Text}
 			switch {
-			case strings.Contains(foldText(m.Text+" "+strings.Join(m.Files, " ")), q):
-			case m.ReplyTo != nil && strings.Contains(foldText(m.ReplyTo.Text), q):
+			case strings.Contains(browser.FoldText(m.Text+" "+strings.Join(m.Files, " ")), q):
+			case m.ReplyTo != nil && strings.Contains(browser.FoldText(m.ReplyTo.Text), q):
 				h.Matched = "reply quote"
 			default:
 				continue
@@ -1131,39 +1021,6 @@ func (b *Browser) TeamsFind(o TeamsOpts, text string) (map[string]any, error) {
 	}
 	return out, nil
 }
-
-// foldText lower-cases and strips accents (Vietnamese and other Latin scripts)
-// the same way the in-page matcher does.
-func foldText(s string) string {
-	var r strings.Builder
-	for _, c := range strings.ToLower(s) {
-		if f, ok := accentFold[c]; ok {
-			c = f
-		}
-		r.WriteRune(c)
-	}
-	return strings.Join(strings.Fields(r.String()), " ")
-}
-
-var accentFold = func() map[rune]rune {
-	m := map[rune]rune{'đ': 'd'}
-	groups := map[rune]string{
-		'a': "àáảãạăằắẳẵặâầấẩẫậäåā",
-		'e': "èéẻẽẹêềếểễệëē",
-		'i': "ìíỉĩịïî",
-		'o': "òóỏõọôồốổỗộơờớởỡợöø",
-		'u': "ùúủũụưừứửữựüû",
-		'y': "ỳýỷỹỵÿ",
-		'c': "ç",
-		'n': "ñ",
-	}
-	for base, chars := range groups {
-		for _, c := range chars {
-			m[c] = base
-		}
-	}
-	return m
-}()
 
 var (
 	reURIObject = regexp.MustCompile(`(?s)<URIObject\b[^>]*\btype="([^"]*)"[^>]*>.*?(?:<OriginalName v="([^"]*)"\s*/?>.*?)?</URIObject>`)

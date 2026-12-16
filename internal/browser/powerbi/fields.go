@@ -1,4 +1,4 @@
-package browser
+package powerbi
 
 // Power BI field mapping: which fields (table and column or measure) each
 // visual of a report page uses. Power BI only shows this in the Edit view, which
@@ -17,6 +17,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"edgeai/internal/browser"
 )
 
 // PBIFieldRef is one field in a field well. Table and Column are the source
@@ -121,36 +123,36 @@ type pbiMode struct {
 	Mode string
 }
 
-func (b *Browser) pbiWaitMode(sid, want string, max time.Duration) bool {
+func (b *Client) pbiWaitMode(sid, want string, max time.Duration) bool {
 	end := time.Now().Add(max)
 	for time.Now().Before(end) {
 		var m pbiMode
 		if b.pbiCall(sid, "mode()", &m) == nil && m.Mode == want {
 			return true
 		}
-		b.tick(sid, 400*time.Millisecond)
+		b.Tick(sid, 400*time.Millisecond)
 	}
 	return false
 }
 
-func (b *Browser) pbiSetMode(sid, want string) error {
+func (b *Client) pbiSetMode(sid, want string) error {
 	var ok bool
 	if err := b.pbiCall(sid, "modeMenu()", &ok); err != nil || !ok {
 		return errors.New("the view mode button was not found")
 	}
-	b.tick(sid, 700*time.Millisecond)
-	if err := b.pbiCall(sid, "pickMode("+jsArg(want)+")", &ok); err != nil || !ok {
+	b.Tick(sid, 700*time.Millisecond)
+	if err := b.pbiCall(sid, "pickMode("+browser.JSArg(want)+")", &ok); err != nil || !ok {
 		return fmt.Errorf("the %s option was not offered by the view mode menu", want)
 	}
 	if !b.pbiWaitMode(sid, want, 20*time.Second) {
 		return fmt.Errorf("Power BI did not switch to %s in 20s (a prompt may be open; check `edgeai screenshot`)", want)
 	}
-	b.tick(sid, time.Second)
+	b.Tick(sid, time.Second)
 	return nil
 }
 
 // PowerBIFields lists, for every visual of the page, the fields in its field wells.
-func (b *Browser) PowerBIFields(o PBIOpts, page string) (res *PBIFields, err error) {
+func (b *Client) PowerBIFields(o PBIOpts, page string) (res *PBIFields, err error) {
 	sid, _, st, err := b.pbiTab(o)
 	if err != nil {
 		return nil, err
@@ -181,9 +183,9 @@ func (b *Browser) PowerBIFields(o PBIOpts, page string) (res *PBIFields, err err
 			return nil, err
 		}
 		if !m.Has {
-			return nil, fmt.Errorf("the workspace copy of this report (%s) has no Edit option either: you need edit rights on it. Its tab (%s) is left open", w, shortID(t.ID))
+			return nil, fmt.Errorf("the workspace copy of this report (%s) has no Edit option either: you need edit rights on it. Its tab (%s) is left open", w, browser.ShortID(t.ID))
 		}
-		opened = shortID(t.ID)
+		opened = browser.ShortID(t.ID)
 	}
 	if page != "" {
 		if m.Mode == "editing" {
@@ -209,10 +211,10 @@ func (b *Browser) PowerBIFields(o PBIOpts, page string) (res *PBIFields, err err
 		var ok bool
 		if openedPane {
 			_ = b.pbiCall(sid, "toggleSelection()", &ok)
-			b.tick(sid, 500*time.Millisecond)
+			b.Tick(sid, 500*time.Millisecond)
 		}
 		if switched {
-			_ = b.pbiCall(sid, "ribbonTab("+jsArg("Home")+")", &ok)
+			_ = b.pbiCall(sid, "ribbonTab("+browser.JSArg("Home")+")", &ok)
 			if e := b.pbiSetMode(sid, "viewing"); e != nil {
 				res.Warnings = append(res.Warnings, "could not switch the report back to Viewing: "+e.Error()+". Nothing was saved; switch it back by hand.")
 			}
@@ -235,14 +237,14 @@ func (b *Browser) PowerBIFields(o PBIOpts, page string) (res *PBIFields, err err
 	}
 	if !sp.Open {
 		var ok bool
-		_ = b.pbiCall(sid, "ribbonTab("+jsArg("View")+")", &ok)
-		b.tick(sid, 700*time.Millisecond)
+		_ = b.pbiCall(sid, "ribbonTab("+browser.JSArg("View")+")", &ok)
+		b.Tick(sid, 700*time.Millisecond)
 		if err = b.pbiCall(sid, "toggleSelection()", &ok); err != nil || !ok {
 			return nil, errors.New("the Selection button was not found in the View ribbon")
 		}
 		openedPane = true
 		for i := 0; i < 20 && !sp.Open; i++ {
-			b.tick(sid, 400*time.Millisecond)
+			b.Tick(sid, 400*time.Millisecond)
 			if err = b.pbiCall(sid, "selectionPane()", &sp); err != nil {
 				return nil, err
 			}
@@ -261,7 +263,7 @@ func (b *Browser) PowerBIFields(o PBIOpts, page string) (res *PBIFields, err err
 		if !more {
 			break
 		}
-		b.tick(sid, 300*time.Millisecond)
+		b.Tick(sid, 300*time.Millisecond)
 	}
 	type selItem struct {
 		Index    int
@@ -307,7 +309,7 @@ func (b *Browser) PowerBIFields(o PBIOpts, page string) (res *PBIFields, err err
 		var w, prev wellsRead
 		stable := 0
 		for i := 0; i < 14 && stable < 2; i++ {
-			b.tick(sid, 450*time.Millisecond)
+			b.Tick(sid, 450*time.Millisecond)
 			var cur []selItem
 			if err = b.pbiCall(sid, "selItems()", &cur); err != nil {
 				return nil, err

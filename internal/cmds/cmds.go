@@ -12,6 +12,9 @@ import (
 	"time"
 
 	"edgeai/internal/browser"
+	"edgeai/internal/browser/outlook"
+	"edgeai/internal/browser/powerbi"
+	"edgeai/internal/browser/teams"
 )
 
 // Request is one command with its options.
@@ -225,28 +228,29 @@ func runTeams(b *browser.Browser, r Request) (any, error) {
 	default:
 		return nil, errors.New("--account must be personal or work")
 	}
-	o := browser.TeamsOpts{Tab: r.Tab, Account: r.Account, Limit: r.Limit, Since: since, Pages: r.Pages, Kind: r.Kind, Chats: r.Chats, Thread: r.Thread, Email: b.LoginEmail(r.Email, r.Profile)}
+	tc := teams.New(b)
+	o := teams.TeamsOpts{Tab: r.Tab, Account: r.Account, Limit: r.Limit, Since: since, Pages: r.Pages, Kind: r.Kind, Chats: r.Chats, Thread: r.Thread, Email: b.LoginEmail(r.Email, r.Profile)}
 	sub, rest := arg(r, 0), ""
 	if len(r.Args) > 1 {
 		rest = strings.Join(r.Args[1:], " ")
 	}
 	switch sub {
 	case "", "status":
-		return b.TeamsStatus(o)
+		return tc.TeamsStatus(o)
 	case "open":
-		return b.TeamsOpen(rest)
+		return tc.TeamsOpen(rest)
 	case "chats":
-		return b.TeamsChats(o, rest)
+		return tc.TeamsChats(o, rest)
 	case "read":
-		log, err := b.TeamsRead(o, rest)
+		log, err := tc.TeamsRead(o, rest)
 		if err != nil || r.JSON {
 			return log, err
 		}
 		return log.Transcript(), nil
 	case "search":
-		return b.TeamsSearch(o, rest)
+		return tc.TeamsSearch(o, rest)
 	case "find":
-		return b.TeamsFind(o, rest)
+		return tc.TeamsFind(o, rest)
 	}
 	return nil, fmt.Errorf("teams: unknown subcommand %q (status, open, chats, read, search, find)", sub)
 }
@@ -262,76 +266,78 @@ func runMail(b *browser.Browser, r Request) (any, error) {
 	default:
 		return nil, errors.New("--account must be work or personal")
 	}
-	o := browser.MailOpts{Tab: r.Tab, Account: r.Account, Limit: r.Limit, Since: since, Folder: r.Folder, Unread: r.Unread, All: r.All, Mailbox: r.Mailbox, Email: b.LoginEmail(r.Email, r.Profile)}
+	oc := outlook.New(b)
+	o := outlook.MailOpts{Tab: r.Tab, Account: r.Account, Limit: r.Limit, Since: since, Folder: r.Folder, Unread: r.Unread, All: r.All, Mailbox: r.Mailbox, Email: b.LoginEmail(r.Email, r.Profile)}
 	sub, rest := arg(r, 0), ""
 	if len(r.Args) > 1 {
 		rest = strings.Join(r.Args[1:], " ")
 	}
 	switch sub {
 	case "", "status":
-		return b.MailStatus(o)
+		return oc.MailStatus(o)
 	case "open":
-		return b.MailOpen(rest)
+		return oc.MailOpen(rest)
 	case "folders":
-		return b.MailFolders(o, rest)
+		return oc.MailFolders(o, rest)
 	case "list":
 		if o.Folder == "" {
 			o.Folder = rest // `mail list inbox`
 		}
-		return b.MailList(o)
+		return oc.MailList(o)
 	case "read":
-		th, err := b.MailRead(o, rest)
+		th, err := oc.MailRead(o, rest)
 		if err != nil || r.JSON {
 			return th, err
 		}
 		return th.Transcript(), nil
 	case "search":
-		return b.MailSearch(o, rest)
+		return oc.MailSearch(o, rest)
 	case "menu": // diagnostic: a message's context menu, read-only. `mail menu <message> | <submenu label>`
 		msg, sub, _ := strings.Cut(rest, "|")
-		return b.MailMenu(o, strings.TrimSpace(msg), strings.TrimSpace(sub))
+		return oc.MailMenu(o, strings.TrimSpace(msg), strings.TrimSpace(sub))
 	case "foldermenu": // diagnostic: a folder's context menu, read-only. `mail foldermenu <folder>`; --to-mailbox ROOT = a mailbox header
-		return b.MailFolderMenu(o, rest, r.ToMailbox == "root")
+		return oc.MailFolderMenu(o, rest, r.ToMailbox == "root")
 	case "move":
-		return b.MailMove(o, rest, browser.MailMoveOpts{To: r.To, Mailbox: r.ToMailbox, Confirm: r.Yes})
+		return oc.MailMove(o, rest, outlook.MailMoveOpts{To: r.To, Mailbox: r.ToMailbox, Confirm: r.Yes})
 	case "mkfolder": // create a folder or subfolder: mail mkfolder <name> [--parent X] [--to-mailbox Y] [--yes]
-		return b.MailMkfolder(o, browser.MailMkfolderOpts{Name: rest, Parent: r.Parent, Mailbox: r.ToMailbox, Confirm: r.Yes})
+		return oc.MailMkfolder(o, outlook.MailMkfolderOpts{Name: rest, Parent: r.Parent, Mailbox: r.ToMailbox, Confirm: r.Yes})
 	case "markread":
-		return b.MailMark(o, rest, true, browser.MailActOpts{Confirm: r.Yes})
+		return oc.MailMark(o, rest, true, outlook.MailActOpts{Confirm: r.Yes})
 	case "markunread":
-		return b.MailMark(o, rest, false, browser.MailActOpts{Confirm: r.Yes})
+		return oc.MailMark(o, rest, false, outlook.MailActOpts{Confirm: r.Yes})
 	case "flag":
-		return b.MailFlag(o, rest, true, browser.MailActOpts{Confirm: r.Yes})
+		return oc.MailFlag(o, rest, true, outlook.MailActOpts{Confirm: r.Yes})
 	case "unflag":
-		return b.MailFlag(o, rest, false, browser.MailActOpts{Confirm: r.Yes})
+		return oc.MailFlag(o, rest, false, outlook.MailActOpts{Confirm: r.Yes})
 	}
 	return nil, fmt.Errorf("mail: unknown subcommand %q (status, open, folders, list, read, search, move, markread, markunread, flag, unflag)", sub)
 }
 
 // runPowerBI handles `powerbi <sub> [args]` (Power BI on the web helpers, read-only).
 func runPowerBI(b *browser.Browser, r Request) (any, error) {
-	o := browser.PBIOpts{Tab: r.Tab, Profile: r.Profile, Report: r.Report, NewTab: r.NewTab, Email: b.LoginEmail(r.Email, r.Profile)}
+	pc := powerbi.New(b)
+	o := powerbi.PBIOpts{Tab: r.Tab, Profile: r.Profile, Report: r.Report, NewTab: r.NewTab, Email: b.LoginEmail(r.Email, r.Profile)}
 	sub, rest := arg(r, 0), ""
 	if len(r.Args) > 1 {
 		rest = strings.Join(r.Args[1:], " ")
 	}
 	switch sub {
 	case "", "status":
-		return b.PowerBIStatus(o)
+		return pc.PowerBIStatus(o)
 	case "bookmarks":
-		return b.PowerBIBookmarks(r.Profile, rest)
+		return pc.PowerBIBookmarks(r.Profile, rest)
 	case "open":
-		return b.PowerBIOpen(o, rest)
+		return pc.PowerBIOpen(o, rest)
 	case "pages", "reports":
-		return b.PowerBIPages(o)
+		return pc.PowerBIPages(o)
 	case "fields":
-		f, err := b.PowerBIFields(o, rest)
+		f, err := pc.PowerBIFields(o, rest)
 		if err != nil || r.JSON {
 			return f, err
 		}
 		return f.Transcript(), nil
 	case "read":
-		p, err := b.PowerBIRead(o, rest)
+		p, err := pc.PowerBIRead(o, rest)
 		if err != nil || r.JSON {
 			return p, err
 		}

@@ -1,4 +1,4 @@
-package browser
+package outlook
 
 // mailLib is an in-page helper library for Outlook on the web ("new Outlook":
 // outlook.cloud.microsoft/mail, outlook.office.com/mail, outlook.live.com/mail).

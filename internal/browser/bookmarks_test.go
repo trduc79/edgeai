@@ -83,16 +83,16 @@ func TestFilterAndPick(t *testing.T) {
 	if m := FilterBookmarks(all, "bao cao"); len(m) != 1 {
 		t.Fatalf("accent-insensitive search failed: %+v", m)
 	}
-	if bm, err := pickBookmark(all, "Grafana"); err != nil || bm.Index != 1 {
+	if bm, err := PickBookmark(all, "Grafana"); err != nil || bm.Index != 1 {
 		t.Fatalf("exact title should win among several matches: %+v %v", bm, err)
 	}
-	if bm, err := pickBookmark(all, "3"); err != nil || bm.Title != "Grafana staging" {
+	if bm, err := PickBookmark(all, "3"); err != nil || bm.Title != "Grafana staging" {
 		t.Fatalf("pick by index: %+v %v", bm, err)
 	}
-	if _, err := pickBookmark(all, "example"); err == nil || !strings.Contains(err.Error(), "open one by index") {
+	if _, err := PickBookmark(all, "example"); err == nil || !strings.Contains(err.Error(), "open one by index") {
 		t.Fatalf("ambiguous pick should list matches, got %v", err)
 	}
-	if _, err := pickBookmark(all, "9"); err == nil {
+	if _, err := PickBookmark(all, "9"); err == nil {
 		t.Fatal("out-of-range index should fail")
 	}
 }

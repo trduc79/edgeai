@@ -155,13 +155,13 @@ func chromeTime(s string) string {
 // FilterBookmarks keeps bookmarks whose title, URL or folder contains every
 // word of query (case- and accent-insensitive). An empty query keeps all.
 func FilterBookmarks(all []Bookmark, query string) []Bookmark {
-	words := strings.Fields(foldText(query))
+	words := strings.Fields(FoldText(query))
 	if len(words) == 0 {
 		return all
 	}
 	var out []Bookmark
 	for _, bm := range all {
-		hay := foldText(bm.Title + " " + bm.URL + " " + bm.Folder)
+		hay := FoldText(bm.Title + " " + bm.URL + " " + bm.Folder)
 		ok := true
 		for _, w := range words {
 			if !strings.Contains(hay, w) {
@@ -213,7 +213,7 @@ func (b *Browser) BookmarkOpen(profile, which, tab string, newTab bool) (any, er
 	if err != nil {
 		return nil, err
 	}
-	bm, err := pickBookmark(all, which)
+	bm, err := PickBookmark(all, which)
 	if err != nil {
 		return nil, err
 	}
@@ -225,7 +225,7 @@ func (b *Browser) BookmarkOpen(profile, which, tab string, newTab bool) (any, er
 	return map[string]any{"bookmark": bm, "feedback": fb}, err
 }
 
-func pickBookmark(all []Bookmark, which string) (Bookmark, error) {
+func PickBookmark(all []Bookmark, which string) (Bookmark, error) {
 	which = strings.TrimSpace(which)
 	if which == "" {
 		return Bookmark{}, errors.New("bookmarks open: give a bookmark index or search text")
@@ -242,7 +242,7 @@ func pickBookmark(all []Bookmark, which string) (Bookmark, error) {
 	}
 	var exact []Bookmark
 	for _, bm := range m {
-		if foldText(bm.Title) == foldText(which) {
+		if FoldText(bm.Title) == FoldText(which) {
 			exact = append(exact, bm)
 		}
 	}

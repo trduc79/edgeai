@@ -1,4 +1,4 @@
-package browser
+package outlook
 
 // Outlook on the web helpers: list folders and messages, read a message, and
 // search. Like the Teams helpers they drive the open Outlook tab the way a user
@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"edgeai/internal/browser"
 )
 
 // Outlook web entry points.
@@ -154,14 +156,14 @@ type mailState struct {
 	FolderUnread            int
 }
 
-func (b *Browser) mailCall(sid, call string, out any) error {
-	return b.eval(sid, "("+mailLib+")."+call, out)
+func (b *Client) mailCall(sid, call string, out any) error {
+	return b.EvalIn(sid, "("+mailLib+")."+call, out)
 }
 
 // mailTab finds the Outlook mail tab, attaches to it and waits until the app is ready.
-func (b *Browser) mailTab(o MailOpts) (sid, id string, st mailState, err error) {
+func (b *Client) mailTab(o MailOpts) (sid, id string, st mailState, err error) {
 	if o.Tab != "" {
-		sid, id, err = b.on(o.Tab)
+		sid, id, err = b.On(o.Tab)
 		if err != nil {
 			return
 		}
@@ -170,7 +172,7 @@ func (b *Browser) mailTab(o MailOpts) (sid, id string, st mailState, err error) 
 		if e != nil {
 			return "", "", st, e
 		}
-		var cands []Tab
+		var cands []browser.Tab
 		for _, t := range tabs {
 			if f := MailFlavor(t.URL); f != "" && (o.Account == "" || o.Account == f) {
 				cands = append(cands, t)
@@ -186,16 +188,16 @@ func (b *Browser) mailTab(o MailOpts) (sid, id string, st mailState, err error) 
 				pick = t
 			}
 		}
-		id = pick.targetID
-		if sid, err = b.session(id); err != nil {
+		id = pick.TargetID()
+		if sid, err = b.Session(id); err != nil {
 			return
 		}
 	}
-	if err = b.teamsVisible(sid, id); err != nil { // generic: brings the tab to the front
+	if err = b.Visible(sid, id); err != nil {
 		return
 	}
 	deadline := time.Now().Add(45 * time.Second)
-	login := &msLogin{App: "Outlook", Email: o.Email}
+	login := &browser.MSLogin{App: "Outlook", Email: o.Email}
 	for {
 		err = b.mailCall(sid, "state()", &st)
 		if err == nil && st.SignedIn {
@@ -203,7 +205,7 @@ func (b *Browser) mailTab(o MailOpts) (sid, id string, st mailState, err error) 
 			return
 		}
 		if err == nil {
-			clicked, e := b.msLoginStep(sid, id, st.Host, isMicrosoftLoginHost(st.Host), login)
+			clicked, e := b.LoginStep(sid, id, st.Host, browser.IsMicrosoftLoginHost(st.Host), login)
 			if e != nil {
 				return "", "", st, e
 			}
@@ -220,12 +222,12 @@ func (b *Browser) mailTab(o MailOpts) (sid, id string, st mailState, err error) 
 			}
 			return "", "", st, errors.New("Outlook did not finish loading in 45s (no folder pane found). Check the tab with `edgeai screenshot`")
 		}
-		b.tick(sid, 500*time.Millisecond)
+		b.Tick(sid, 500*time.Millisecond)
 	}
 }
 
 // MailOpen opens an Outlook tab ("work" or "personal") and waits for it to load.
-func (b *Browser) MailOpen(account string) (map[string]any, error) {
+func (b *Client) MailOpen(account string) (map[string]any, error) {
 	u := map[string]string{"": MailWorkURL, "work": MailWorkURL, "personal": MailPersonalURL}[account]
 	if u == "" {
 		return nil, errors.New("mail open: say work (outlook.cloud.microsoft) or personal (outlook.live.com)")
@@ -242,17 +244,17 @@ func (b *Browser) MailOpen(account string) (map[string]any, error) {
 }
 
 // MailStatus reports which Outlook tab is used and its state.
-func (b *Browser) MailStatus(o MailOpts) (map[string]any, error) {
+func (b *Client) MailStatus(o MailOpts) (map[string]any, error) {
 	_, id, st, err := b.mailTab(o)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"tab": shortID(id), "account": MailFlavor(st.URL), "host": st.Host,
+	return map[string]any{"tab": browser.ShortID(id), "account": MailFlavor(st.URL), "host": st.Host,
 		"folder": st.Folder, "searching": st.Searching, "signedIn": st.SignedIn}, nil
 }
 
 // MailFolders lists the folder pane (optionally only folders matching filter).
-func (b *Browser) MailFolders(o MailOpts, filter string) (map[string]any, error) {
+func (b *Client) MailFolders(o MailOpts, filter string) (map[string]any, error) {
 	sid, _, st, err := b.mailTab(o)
 	if err != nil {
 		return nil, err
@@ -268,10 +270,10 @@ func (b *Browser) MailFolders(o MailOpts, filter string) (map[string]any, error)
 		return nil, err
 	}
 	if filter != "" {
-		f := foldText(filter)
+		f := browser.FoldText(filter)
 		var keep []MailFolder
 		for _, x := range fs {
-			if strings.Contains(foldText(x.Path), f) {
+			if strings.Contains(browser.FoldText(x.Path), f) {
 				keep = append(keep, x)
 			}
 		}
@@ -293,7 +295,7 @@ func (b *Browser) MailFolders(o MailOpts, filter string) (map[string]any, error)
 }
 
 // mailSettle waits until the message list stops changing.
-func (b *Browser) mailSettle(sid string, max time.Duration) error {
+func (b *Client) mailSettle(sid string, max time.Duration) error {
 	type sig struct {
 		Sig  string
 		Rows int
@@ -315,12 +317,12 @@ func (b *Browser) mailSettle(sid string, max time.Duration) error {
 			stable = 0
 		}
 		prev = s
-		b.tick(sid, 450*time.Millisecond)
+		b.Tick(sid, 450*time.Millisecond)
 	}
 	return nil
 }
 
-func (b *Browser) mailExitSearch(sid string) error {
+func (b *Client) mailExitSearch(sid string) error {
 	if err := b.mailCall(sid, "exitSearch()", nil); err != nil {
 		return err
 	}
@@ -328,7 +330,7 @@ func (b *Browser) mailExitSearch(sid string) error {
 }
 
 // mailOpenFolder opens a folder (index, id, name or path) and waits for its list.
-func (b *Browser) mailOpenFolder(sid, spec string) (MailFolder, error) {
+func (b *Client) mailOpenFolder(sid, spec string) (MailFolder, error) {
 	arg := map[string]any{"text": spec}
 	if n, err := strconv.Atoi(spec); err == nil && n >= 0 && len(spec) <= 3 {
 		arg = map[string]any{"index": n}
@@ -339,7 +341,7 @@ func (b *Browser) mailOpenFolder(sid, spec string) (MailFolder, error) {
 		Error      string
 		Candidates []string
 	}
-	if err := b.mailCall(sid, "openFolder("+jsArg(arg)+")", &r); err != nil {
+	if err := b.mailCall(sid, "openFolder("+browser.JSArg(arg)+")", &r); err != nil {
 		return r.Folder, err
 	}
 	if !r.OK {
@@ -353,7 +355,7 @@ func (b *Browser) mailOpenFolder(sid, spec string) (MailFolder, error) {
 }
 
 // mailPrepare leaves search mode and opens o.Folder when asked.
-func (b *Browser) mailPrepare(sid string, o MailOpts, st mailState) (folder string, err error) {
+func (b *Client) mailPrepare(sid string, o MailOpts, st mailState) (folder string, err error) {
 	if st.Searching && (o.Folder != "") {
 		if err = b.mailExitSearch(sid); err != nil {
 			return
@@ -384,11 +386,11 @@ func parseMailTime(s string) time.Time {
 // mailCollect loads rows from the top of the list, scrolling for more, until it
 // has want rows that pass the filters, the list ends, or since is passed
 // (the list is newest first).
-func (b *Browser) mailCollect(sid string, want int, unreadOnly bool, since time.Time, deadline time.Time, keep ...func(MailRow) bool) ([]MailRow, string, error) {
+func (b *Client) mailCollect(sid string, want int, unreadOnly bool, since time.Time, deadline time.Time, keep ...func(MailRow) bool) ([]MailRow, string, error) {
 	if err := b.mailCall(sid, "listTop()", nil); err != nil {
 		return nil, "", err
 	}
-	b.tick(sid, 500*time.Millisecond)
+	b.Tick(sid, 500*time.Millisecond)
 	// Large reads: first scroll to the end with short waits so Outlook loads every page of
 	// the list, then walk back from the top; the data is already loaded, so the read pass
 	// needs far shorter waits than scrolling and reading one page at a time.
@@ -399,10 +401,10 @@ func (b *Browser) mailCollect(sid string, want int, unreadOnly bool, since time.
 			if err := b.mailCall(sid, "growList()", &g); err != nil || !g.OK {
 				break
 			}
-			b.tick(sid, 250*time.Millisecond)
+			b.Tick(sid, 250*time.Millisecond)
 			var n int
 			// the list is virtualised: its scroll height grows as pages load
-			_ = b.eval(sid, "(function(){var o=document.querySelector('[role=option][data-convid]');var e=o;while(e&&e.scrollHeight<=e.clientHeight+2){e=e.parentElement}return e?e.scrollHeight:0})()", &n)
+			_ = b.EvalIn(sid, "(function(){var o=document.querySelector('[role=option][data-convid]');var e=o;while(e&&e.scrollHeight<=e.clientHeight+2){e=e.parentElement}return e?e.scrollHeight:0})()", &n)
 			if n == last {
 				stale++
 			} else {
@@ -412,7 +414,7 @@ func (b *Browser) mailCollect(sid string, want int, unreadOnly bool, since time.
 		if err := b.mailCall(sid, "listTop()", nil); err != nil {
 			return nil, "", err
 		}
-		b.tick(sid, 500*time.Millisecond)
+		b.Tick(sid, 500*time.Millisecond)
 		wait = 300 * time.Millisecond
 	}
 	seen := map[string]bool{}
@@ -456,7 +458,7 @@ func (b *Browser) mailCollect(sid string, want int, unreadOnly bool, since time.
 		if err := b.mailCall(sid, "growList()", &g); err != nil {
 			return out, "", err
 		}
-		b.tick(sid, wait)
+		b.Tick(sid, wait)
 		if added == 0 {
 			if stale++; stale >= 3 || !g.OK {
 				return out, "", nil // the end of the list
@@ -468,7 +470,7 @@ func (b *Browser) mailCollect(sid string, want int, unreadOnly bool, since time.
 }
 
 // MailList lists messages of a folder (the open one unless o.Folder names another).
-func (b *Browser) MailList(o MailOpts) (map[string]any, error) {
+func (b *Client) MailList(o MailOpts) (map[string]any, error) {
 	sid, _, st, err := b.mailTab(o)
 	if err != nil {
 		return nil, err
@@ -505,7 +507,7 @@ func (b *Browser) MailList(o MailOpts) (map[string]any, error) {
 
 // mailResolve turns a read spec (index, list id, or words from sender/subject)
 // into a list id. The empty string means "the message that is open now".
-func (b *Browser) mailResolve(sid, spec string, o MailOpts) (id string, warns []string, err error) {
+func (b *Client) mailResolve(sid, spec string, o MailOpts) (id string, warns []string, err error) {
 	spec = strings.TrimSpace(spec)
 	if spec == "" {
 		return "", nil, nil
@@ -529,10 +531,10 @@ func (b *Browser) mailResolve(sid, spec string, o MailOpts) (id string, warns []
 	if err != nil {
 		return "", nil, err
 	}
-	words := strings.Fields(foldText(spec))
+	words := strings.Fields(browser.FoldText(spec))
 	var hits []MailRow
 	for _, r := range rows {
-		hay := foldText(r.From + " " + r.Subject)
+		hay := browser.FoldText(r.From + " " + r.Subject)
 		ok := true
 		for _, w := range words {
 			if !strings.Contains(hay, w) {
@@ -549,7 +551,7 @@ func (b *Browser) mailResolve(sid, spec string, o MailOpts) (id string, warns []
 	}
 	pick := hits[0]
 	for _, r := range hits {
-		if foldText(r.Subject) == foldText(spec) {
+		if browser.FoldText(r.Subject) == browser.FoldText(spec) {
 			pick = r
 			break
 		}
@@ -563,7 +565,7 @@ func (b *Browser) mailResolve(sid, spec string, o MailOpts) (id string, warns []
 // MailRead opens a message and returns its conversation. spec is an index or
 // id from `mail list`, words from the sender or subject, or empty for the
 // message that is open now.
-func (b *Browser) MailRead(o MailOpts, spec string) (*MailThread, error) {
+func (b *Client) MailRead(o MailOpts, spec string) (*MailThread, error) {
 	sid, _, st, err := b.mailTab(o)
 	if err != nil {
 		return nil, err
@@ -585,7 +587,7 @@ func (b *Browser) MailRead(o MailOpts, spec string) (*MailThread, error) {
 			WasUnread bool
 			Ready     bool
 		}
-		if err := b.mailCall(sid, "openRow("+jsArg(id)+")", &r); err != nil {
+		if err := b.mailCall(sid, "openRow("+browser.JSArg(id)+")", &r); err != nil {
 			return nil, err
 		}
 		if !r.OK {
@@ -623,7 +625,7 @@ func (b *Browser) MailRead(o MailOpts, spec string) (*MailThread, error) {
 }
 
 // MailSearch uses Outlook's search box (scope: the open folder, or o.Folder).
-func (b *Browser) MailSearch(o MailOpts, query string) (map[string]any, error) {
+func (b *Client) MailSearch(o MailOpts, query string) (map[string]any, error) {
 	query = strings.TrimSpace(query)
 	if query == "" {
 		return nil, errors.New("mail search: give the text to search for (Outlook syntax works: from:name subject:x hasattachments:yes)")
@@ -649,7 +651,7 @@ func (b *Browser) MailSearch(o MailOpts, query string) (map[string]any, error) {
 	}
 	start := time.Now()
 	for time.Since(start) < 20*time.Second {
-		b.tick(sid, 500*time.Millisecond)
+		b.Tick(sid, 500*time.Millisecond)
 		if err := b.mailCall(sid, "searchState()", &ss); err != nil {
 			return nil, err
 		}
@@ -665,7 +667,7 @@ func (b *Browser) MailSearch(o MailOpts, query string) (map[string]any, error) {
 	if err := b.mailSearchCurrentFolder(sid); err != nil {
 		return nil, err
 	}
-	inFolder := func(r MailRow) bool { return r.Folder == "" || foldText(r.Folder) == foldText(folder) }
+	inFolder := func(r MailRow) bool { return r.Folder == "" || browser.FoldText(r.Folder) == browser.FoldText(folder) }
 	rows, note, err := b.mailCollect(sid, o.Limit, o.Unread, o.Since, time.Now().Add(mailBudget), inFolder)
 	if err != nil {
 		return nil, err
@@ -692,7 +694,7 @@ type MailMoveOpts struct {
 // folder) to a folder of this or another mailbox listed in the folder pane. It is
 // the only mail command that changes anything, so without m.Confirm it only
 // resolves the message and the destination and reports what it would do.
-func (b *Browser) MailMove(o MailOpts, spec string, m MailMoveOpts) (map[string]any, error) {
+func (b *Client) MailMove(o MailOpts, spec string, m MailMoveOpts) (map[string]any, error) {
 	if strings.TrimSpace(spec) == "" {
 		return nil, errors.New("mail move: say which message (index or id from `mail list`, or words from the sender or subject)")
 	}
@@ -721,7 +723,7 @@ func (b *Browser) MailMove(o MailOpts, spec string, m MailMoveOpts) (map[string]
 		Error      string
 		Candidates []string
 	}
-	if err := b.mailCall(sid, "resolveFolder("+jsArg(darg)+")", &d); err != nil {
+	if err := b.mailCall(sid, "resolveFolder("+browser.JSArg(darg)+")", &d); err != nil {
 		return nil, err
 	}
 	if !d.OK {
@@ -746,7 +748,7 @@ func (b *Browser) MailMove(o MailOpts, spec string, m MailMoveOpts) (map[string]
 		Row   MailRow
 		Error string
 	}
-	if err := b.mailCall(sid, "describeRow("+jsArg(id)+")", &r); err != nil {
+	if err := b.mailCall(sid, "describeRow("+browser.JSArg(id)+")", &r); err != nil {
 		return nil, err
 	}
 	if !r.OK {
@@ -770,7 +772,7 @@ func (b *Browser) MailMove(o MailOpts, spec string, m MailMoveOpts) (map[string]
 		OK    bool
 		Error string
 	}
-	if err := b.mailCall(sid, "moveRow("+jsArg(id)+","+jsArg(map[string]any{"name": d.Folder.Name, "account": d.Folder.Account})+")", &mv); err != nil {
+	if err := b.mailCall(sid, "moveRow("+browser.JSArg(id)+","+browser.JSArg(map[string]any{"name": d.Folder.Name, "account": d.Folder.Account})+")", &mv); err != nil {
 		return nil, err
 	}
 	if !mv.OK {
@@ -783,7 +785,7 @@ func (b *Browser) MailMove(o MailOpts, spec string, m MailMoveOpts) (map[string]
 // mailEnsureMailbox opens the mailbox section of the folder pane when it is
 // collapsed (then no folder shows). With no mailbox given it takes the first
 // section below Favorites. The section is left open: every later step needs it.
-func (b *Browser) mailEnsureMailbox(sid, mailbox string) error {
+func (b *Client) mailEnsureMailbox(sid, mailbox string) error {
 	items, err := b.mailPaneItems(sid)
 	if err != nil {
 		return err
@@ -803,7 +805,7 @@ func (b *Browser) mailEnsureMailbox(sid, mailbox string) error {
 		var names []string
 		for _, h := range heads {
 			names = append(names, h.Title)
-			if strings.Contains(foldText(h.Title), foldText(mailbox)) {
+			if strings.Contains(browser.FoldText(h.Title), browser.FoldText(mailbox)) {
 				pick, found = h, true
 				break
 			}
@@ -820,7 +822,7 @@ func (b *Browser) mailEnsureMailbox(sid, mailbox string) error {
 		if b.mailCall(sid, "folders()", &fs) == nil && len(fs) > 0 {
 			break
 		}
-		b.tick(sid, 250*time.Millisecond)
+		b.Tick(sid, 250*time.Millisecond)
 	}
 	return nil
 }
@@ -828,12 +830,12 @@ func (b *Browser) mailEnsureMailbox(sid, mailbox string) error {
 // mailSearchCurrentFolder sets the search scope to "Current folder" through the
 // filter panel (Outlook's default is "All folders"), re-runs the search, and
 // verifies the scope. It returns an error rather than leave a wider scope on.
-func (b *Browser) mailSearchCurrentFolder(sid string) error {
+func (b *Client) mailSearchCurrentFolder(sid string) error {
 	type scope struct {
-		Label, Value     string
-		HasButton        bool
-		HasSelect        bool
-		X, Y             float64
+		Label, Value string
+		HasButton    bool
+		HasSelect    bool
+		X, Y         float64
 	}
 	read := func() (scope, error) {
 		var s scope
@@ -849,8 +851,8 @@ func (b *Browser) mailSearchCurrentFolder(sid string) error {
 	}
 	closePanel := func() {
 		for i := 0; i < 3 && s.HasSelect; i++ {
-			_ = b.mouse(sid, s.X, s.Y, "left")
-			b.tick(sid, 500*time.Millisecond)
+			_ = b.Mouse(sid, s.X, s.Y, "left")
+			b.Tick(sid, 500*time.Millisecond)
 			if n, e := read(); e == nil {
 				s = n
 			}
@@ -861,11 +863,11 @@ func (b *Browser) mailSearchCurrentFolder(sid string) error {
 		return nil
 	}
 	_ = b.mailCall(sid, "blurActive()", nil) // a focused search box would show suggestions instead of the filter panel
-	if err := b.mouse(sid, s.X, s.Y, "left"); err != nil {
+	if err := b.Mouse(sid, s.X, s.Y, "left"); err != nil {
 		return err
 	}
 	for i := 0; i < 15 && !s.HasSelect; i++ {
-		b.tick(sid, 200*time.Millisecond)
+		b.Tick(sid, 200*time.Millisecond)
 		if s, err = read(); err != nil {
 			return err
 		}
@@ -878,7 +880,7 @@ func (b *Browser) mailSearchCurrentFolder(sid string) error {
 		OK          bool
 		Value, Text string
 	}
-	if err := b.mailCall(sid, "scopeSet("+jsArg("currentFolder")+")", &set); err != nil {
+	if err := b.mailCall(sid, "scopeSet("+browser.JSArg("currentFolder")+")", &set); err != nil {
 		return err
 	}
 	if !set.OK {
@@ -896,10 +898,10 @@ func (b *Browser) mailSearchCurrentFolder(sid string) error {
 		b.mailCloseMenus(sid)
 		return errors.New("search scope: the filter panel has no Search button")
 	}
-	if err := b.mouse(sid, btn.X, btn.Y, "left"); err != nil {
+	if err := b.Mouse(sid, btn.X, btn.Y, "left"); err != nil {
 		return err
 	}
-	b.tick(sid, 1000*time.Millisecond)
+	b.Tick(sid, 1000*time.Millisecond)
 	if err := b.mailSettle(sid, 15*time.Second); err != nil {
 		return err
 	}

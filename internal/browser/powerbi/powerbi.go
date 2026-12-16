@@ -1,4 +1,4 @@
-package browser
+package powerbi
 
 // Power BI on the web helpers: find the bookmarked Power BI pages, open one,
 // list the reports and pages of a published app, and read what a report page
@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"edgeai/internal/browser"
 )
 
 // pbiBudget keeps one command under the session's 3-minute request timeout.
@@ -48,7 +50,7 @@ func PowerBIKind(raw string) string {
 
 // PBIBookmark is a bookmark that points at Power BI.
 type PBIBookmark struct {
-	Bookmark
+	browser.Bookmark
 	Kind string `json:"kind"`
 }
 
@@ -59,7 +61,7 @@ type PBIBookmarkList struct {
 	Next      string        `json:"next,omitempty"`
 }
 
-func pbiBookmarks(all []Bookmark) []PBIBookmark {
+func pbiBookmarks(all []browser.Bookmark) []PBIBookmark {
 	var out []PBIBookmark
 	for _, bm := range all {
 		if k := PowerBIKind(bm.URL); k != "" {
@@ -71,20 +73,20 @@ func pbiBookmarks(all []Bookmark) []PBIBookmark {
 
 // PowerBIBookmarks lists the profile's bookmarks that point at Power BI,
 // optionally filtered by words that must all appear in title, URL or folder.
-func (b *Browser) PowerBIBookmarks(profile, query string) (*PBIBookmarkList, error) {
-	path, err := BookmarksPath(b.Opts, profile)
+func (b *Client) PowerBIBookmarks(profile, query string) (*PBIBookmarkList, error) {
+	path, err := browser.BookmarksPath(b.Opts, profile)
 	if err != nil {
 		return nil, err
 	}
-	all, err := ReadBookmarks(path)
+	all, err := browser.ReadBookmarks(path)
 	if err != nil {
 		return nil, err
 	}
-	var pbi []Bookmark
+	var pbi []browser.Bookmark
 	for _, p := range pbiBookmarks(all) {
 		pbi = append(pbi, p.Bookmark)
 	}
-	m := FilterBookmarks(pbi, query)
+	m := browser.FilterBookmarks(pbi, query)
 	res := &PBIBookmarkList{File: path, Bookmarks: []PBIBookmark{},
 		Next: "open one with `powerbi open <index|text>`, then `powerbi read`"}
 	for _, bm := range m {
@@ -95,12 +97,12 @@ func (b *Browser) PowerBIBookmarks(profile, query string) (*PBIBookmarkList, err
 
 // pickPBIBookmark chooses a Power BI bookmark by its index (as listed by
 // PowerBIBookmarks) or by words in its title/folder/URL.
-func pickPBIBookmark(all []Bookmark, which string) (Bookmark, error) {
+func pickPBIBookmark(all []browser.Bookmark, which string) (browser.Bookmark, error) {
 	which = strings.TrimSpace(which)
 	if which == "" {
-		return Bookmark{}, errors.New("powerbi open: give a bookmark index or search text (list them with `powerbi bookmarks`), or a Power BI URL")
+		return browser.Bookmark{}, errors.New("powerbi open: give a bookmark index or search text (list them with `powerbi bookmarks`), or a Power BI URL")
 	}
-	var pbi []Bookmark
+	var pbi []browser.Bookmark
 	for _, p := range pbiBookmarks(all) {
 		pbi = append(pbi, p.Bookmark)
 	}
@@ -110,9 +112,9 @@ func pickPBIBookmark(all []Bookmark, which string) (Bookmark, error) {
 				return bm, nil
 			}
 		}
-		return Bookmark{}, fmt.Errorf("bookmark %d is not a Power BI page (see `powerbi bookmarks`)", i)
+		return browser.Bookmark{}, fmt.Errorf("bookmark %d is not a Power BI page (see `powerbi bookmarks`)", i)
 	}
-	return pickBookmark(pbi, which)
+	return browser.PickBookmark(pbi, which)
 }
 
 // PBIVisual is one visual of the page as read from the DOM.
@@ -263,15 +265,15 @@ type pbiState struct {
 	Visuals                               int
 }
 
-func (b *Browser) pbiCall(sid, call string, out any) error {
-	return b.eval(sid, "("+pbiLib+")."+call, out)
+func (b *Client) pbiCall(sid, call string, out any) error {
+	return b.EvalIn(sid, "("+pbiLib+")."+call, out)
 }
 
 // pbiTab finds the Power BI tab, brings it to the front and waits until the
 // app has loaded (signed in, not on the sign-in redirect).
-func (b *Browser) pbiTab(o PBIOpts) (sid, id string, st pbiState, err error) {
+func (b *Client) pbiTab(o PBIOpts) (sid, id string, st pbiState, err error) {
 	if o.Tab != "" {
-		sid, id, err = b.on(o.Tab)
+		sid, id, err = b.On(o.Tab)
 		if err != nil {
 			return
 		}
@@ -280,7 +282,7 @@ func (b *Browser) pbiTab(o PBIOpts) (sid, id string, st pbiState, err error) {
 		if e != nil {
 			return "", "", st, e
 		}
-		var pick *Tab
+		var pick *browser.Tab
 		for i, t := range tabs {
 			k := PowerBIKind(t.URL)
 			if k == "" {
@@ -295,23 +297,23 @@ func (b *Browser) pbiTab(o PBIOpts) (sid, id string, st pbiState, err error) {
 		if pick == nil {
 			return "", "", st, errors.New("no Power BI tab is open. Open a bookmarked report with `edgeai powerbi open <bookmark>` (list them with `powerbi bookmarks`), sign in once, then retry")
 		}
-		id = pick.targetID
-		if sid, err = b.session(id); err != nil {
+		id = pick.TargetID()
+		if sid, err = b.Session(id); err != nil {
 			return
 		}
 	}
-	if err = b.teamsVisible(sid, id); err != nil { // generic: brings the tab to the front
+	if err = b.Visible(sid, id); err != nil {
 		return
 	}
 	deadline := time.Now().Add(45 * time.Second)
-	login := &msLogin{App: "Power BI", Email: o.Email}
+	login := &browser.MSLogin{App: "Power BI", Email: o.Email}
 	for {
 		err = b.pbiCall(sid, "state()", &st)
 		if err == nil && st.SignedIn {
 			return
 		}
 		if err == nil {
-			clicked, e := b.msLoginStep(sid, id, st.Host, isPBILoginPage(st.Host, st.Path), login)
+			clicked, e := b.LoginStep(sid, id, st.Host, isPBILoginPage(st.Host, st.Path), login)
 			if e != nil {
 				return "", "", st, e
 			}
@@ -326,16 +328,16 @@ func (b *Browser) pbiTab(o PBIOpts) (sid, id string, st pbiState, err error) {
 			if PowerBIKind(st.URL) == "" {
 				return "", "", st, fmt.Errorf("the tab is not on Power BI (it is at %s), so nothing can be read. Open a report with `powerbi open`", st.Host)
 			}
-			return "", "", st, msLoginError("Power BI", id, st.Host)
+			return "", "", st, browser.LoginError("Power BI", id, st.Host)
 		}
-		b.tick(sid, 500*time.Millisecond)
+		b.Tick(sid, 500*time.Millisecond)
 	}
 }
 
 // isPBILoginPage reports whether host/path is a sign-in page: Microsoft's, or
 // Power BI's own sign-in redirect (which hands over to Microsoft's).
 func isPBILoginPage(host, path string) bool {
-	if isMicrosoftLoginHost(host) {
+	if browser.IsMicrosoftLoginHost(host) {
 		return true
 	}
 	p := strings.ToLower(path)
@@ -346,7 +348,7 @@ func isPBILoginPage(host, path string) bool {
 // (500 ms each; a page that was just opened needs a longer quiet period, since
 // visuals fill in one by one). Rendering a big report can take a minute. It
 // returns false when the wait ran out first.
-func (b *Browser) pbiSettle(sid string, wantVisuals bool, quiet int, max time.Duration) (bool, error) {
+func (b *Client) pbiSettle(sid string, wantVisuals bool, quiet int, max time.Duration) (bool, error) {
 	type sig struct {
 		Sig     string
 		Visuals int
@@ -368,33 +370,33 @@ func (b *Browser) pbiSettle(sid string, wantVisuals bool, quiet int, max time.Du
 			stable = 0
 		}
 		prev = s
-		b.tick(sid, 500*time.Millisecond)
+		b.Tick(sid, 500*time.Millisecond)
 	}
 	return false, nil
 }
 
 // PowerBIStatus reports which Power BI tab is used and what it shows.
-func (b *Browser) PowerBIStatus(o PBIOpts) (map[string]any, error) {
+func (b *Client) PowerBIStatus(o PBIOpts) (map[string]any, error) {
 	_, id, st, err := b.pbiTab(o)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"tab": shortID(id), "kind": PowerBIKind(st.URL), "title": st.Title, "page": st.Page,
+	return map[string]any{"tab": browser.ShortID(id), "kind": PowerBIKind(st.URL), "title": st.Title, "page": st.Page,
 		"dataUpdated": st.Updated, "loading": st.Loading, "visuals": st.Visuals, "signedIn": st.SignedIn}, nil
 }
 
 // PowerBIOpen opens a bookmarked Power BI page (by index or words) or a Power
 // BI URL, in a new tab (or in o.Tab), and waits until the report has rendered.
-func (b *Browser) PowerBIOpen(o PBIOpts, which string) (map[string]any, error) {
+func (b *Client) PowerBIOpen(o PBIOpts, which string) (map[string]any, error) {
 	which = strings.TrimSpace(which)
-	var bm *Bookmark
+	var bm *browser.Bookmark
 	target := which
 	if !(strings.HasPrefix(which, "https://") && PowerBIKind(which) != "") {
-		path, err := BookmarksPath(b.Opts, o.Profile)
+		path, err := browser.BookmarksPath(b.Opts, o.Profile)
 		if err != nil {
 			return nil, err
 		}
-		all, err := ReadBookmarks(path)
+		all, err := browser.ReadBookmarks(path)
 		if err != nil {
 			return nil, err
 		}
@@ -433,7 +435,7 @@ func (b *Browser) PowerBIOpen(o PBIOpts, which string) (map[string]any, error) {
 	if err = b.pbiCall(sid, "state()", &st); err != nil {
 		return nil, err
 	}
-	res["tab"] = shortID(id)
+	res["tab"] = browser.ShortID(id)
 	res["title"] = st.Title
 	res["page"] = st.Page
 	res["dataUpdated"] = st.Updated
@@ -462,7 +464,7 @@ type PBINav struct {
 }
 
 // PowerBIPages lists the reports of the open app and the pages of the open report.
-func (b *Browser) PowerBIPages(o PBIOpts) (map[string]any, error) {
+func (b *Client) PowerBIPages(o PBIOpts) (map[string]any, error) {
 	sid, _, st, err := b.pbiTab(o)
 	if err != nil {
 		return nil, err
@@ -481,7 +483,7 @@ func (b *Browser) PowerBIPages(o PBIOpts) (map[string]any, error) {
 }
 
 // pbiOpenNav clicks a navigation item (kind "page" or "report") and waits for the render.
-func (b *Browser) pbiOpenNav(sid, kind, spec string) error {
+func (b *Client) pbiOpenNav(sid, kind, spec string) error {
 	arg := map[string]any{"kind": kind, "text": spec}
 	if n, err := strconv.Atoi(spec); err == nil && n >= 0 && len(spec) <= 3 {
 		arg = map[string]any{"kind": kind, "index": n}
@@ -491,7 +493,7 @@ func (b *Browser) pbiOpenNav(sid, kind, spec string) error {
 		Error      string
 		Candidates []string
 	}
-	if err := b.pbiCall(sid, "openNav("+jsArg(arg)+")", &r); err != nil {
+	if err := b.pbiCall(sid, "openNav("+browser.JSArg(arg)+")", &r); err != nil {
 		return err
 	}
 	if !r.OK {
@@ -501,13 +503,13 @@ func (b *Browser) pbiOpenNav(sid, kind, spec string) error {
 		}
 		return errors.New(msg)
 	}
-	b.tick(sid, time.Second) // let the navigation start before judging "settled"
+	b.Tick(sid, time.Second) // let the navigation start before judging "settled"
 	return nil
 }
 
 // PowerBIRead reads the report page in the tab. With page (and/or o.Report) it
 // first opens that page or report from the app's navigation pane.
-func (b *Browser) PowerBIRead(o PBIOpts, page string) (*PBIPage, error) {
+func (b *Client) PowerBIRead(o PBIOpts, page string) (*PBIPage, error) {
 	sid, _, st, err := b.pbiTab(o)
 	if err != nil {
 		return nil, err

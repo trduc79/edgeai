@@ -353,10 +353,13 @@ A target can be a snapshot ref (`12`), `text=Some label`, or a CSS selector (`#e
 ```
 cmd/edgeai/          CLI + entry point
 internal/cdp/        WebSocket client, CDP connection, endpoint discovery
-internal/browser/    tabs, snapshot/refs, input, screenshots, feedback/events, query/eval (+ tests);
-                     teams.go + teamslib.go: Microsoft Teams chats/channels/search readers;
-                     outlook.go + outlooklib.go: Outlook on the web folders/list/read/search;
-                     bookmarks.go: Edge bookmarks from the profile's Bookmarks file
+internal/browser/    core driver: tabs, snapshot/refs, input, screenshots, feedback/events, query/eval,
+                     bookmarks.go (Edge bookmarks), mslogin.go (shared Microsoft sign-in),
+                     input.go + util.go (helpers the app packages build on) (+ tests)
+  outlook/           Outlook on the web: folders/list/read/search/move/mark/flag (lib.go = in-page JS)
+  teams/             Microsoft Teams: chats/channels/read/search/find (lib.go = in-page JS)
+  powerbi/           Power BI on the web: bookmarks/open/pages/read/fields (lib.go = in-page JS)
+                     each app package wraps *browser.Browser in a Client: outlook.New(b)
 internal/cmds/       command layer shared by CLI, MCP and the session
 internal/daemon/     edgeai serve: local session server, client, background start (+ tests)
 internal/mcp/        MCP JSON-RPC stdio server (+ tests)

@@ -1,4 +1,4 @@
-package browser
+package teams
 
 // teamsLib is an in-page helper library for Microsoft Teams web (new Teams,
 // "v2"): personal (teams.live.com/v2) and work/school (teams.cloud.microsoft,

@@ -1,4 +1,4 @@
-package browser
+package outlook
 
 // Outlook on the web: creating a folder or subfolder. This is the only change
 // edgeai makes to the folder pane. It never renames, moves or deletes a folder:
@@ -14,6 +14,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"edgeai/internal/browser"
 )
 
 // MailMkfolderOpts says what to create.
@@ -42,7 +44,7 @@ func validFolderName(n string) error {
 }
 
 // MailMkfolder creates a folder, after checking that the name is not taken.
-func (b *Browser) MailMkfolder(o MailOpts, m MailMkfolderOpts) (map[string]any, error) {
+func (b *Client) MailMkfolder(o MailOpts, m MailMkfolderOpts) (map[string]any, error) {
 	name := strings.TrimSpace(m.Name)
 	if err := validFolderName(name); err != nil {
 		return nil, err
@@ -84,7 +86,7 @@ func (b *Browser) MailMkfolder(o MailOpts, m MailMkfolderOpts) (map[string]any, 
 			Error      string
 			Candidates []string
 		}
-		if err := b.mailCall(sid, "resolveFolder("+jsArg(darg)+")", &d); err != nil {
+		if err := b.mailCall(sid, "resolveFolder("+browser.JSArg(darg)+")", &d); err != nil {
 			return nil, err
 		}
 		if !d.OK {
@@ -99,7 +101,7 @@ func (b *Browser) MailMkfolder(o MailOpts, m MailMkfolderOpts) (map[string]any, 
 		switch {
 		case m.Mailbox != "":
 			for a := range accounts {
-				if strings.Contains(foldText(a), foldText(m.Mailbox)) {
+				if strings.Contains(browser.FoldText(a), browser.FoldText(m.Mailbox)) {
 					if account != "" && account != a {
 						return nil, fmt.Errorf("--to-mailbox %q matches several mailboxes", m.Mailbox)
 					}
@@ -123,7 +125,7 @@ func (b *Browser) MailMkfolder(o MailOpts, m MailMkfolderOpts) (map[string]any, 
 	}
 
 	// 3. The name must not exist anywhere in that mailbox.
-	want := foldText(name)
+	want := browser.FoldText(name)
 	var clash []string
 	var mailboxFolders []string
 	for _, f := range all {
@@ -131,7 +133,7 @@ func (b *Browser) MailMkfolder(o MailOpts, m MailMkfolderOpts) (map[string]any, 
 			continue
 		}
 		mailboxFolders = append(mailboxFolders, f.Path)
-		if foldText(f.Name) == want {
+		if browser.FoldText(f.Name) == want {
 			clash = append(clash, f.Path)
 		}
 	}
@@ -175,14 +177,14 @@ func (b *Browser) MailMkfolder(o MailOpts, m MailMkfolderOpts) (map[string]any, 
 	if !p.OK {
 		return nil, errors.New(p.Error)
 	}
-	if err := b.mouse(sid, p.X, p.Y, ""); err != nil {
+	if err := b.Mouse(sid, p.X, p.Y, ""); err != nil {
 		return nil, err
 	}
-	b.tick(sid, 300*time.Millisecond)
-	if err := b.mouse(sid, p.X, p.Y, "right"); err != nil {
+	b.Tick(sid, 300*time.Millisecond)
+	if err := b.Mouse(sid, p.X, p.Y, "right"); err != nil {
 		return nil, err
 	}
-	b.tick(sid, 700*time.Millisecond)
+	b.Tick(sid, 700*time.Millisecond)
 	if _, _, err := b.mailMenuClick(sid, regexp.MustCompile("(?i)"+regexp.QuoteMeta(item)), 4*time.Second); err != nil {
 		b.mailCloseMenus(sid)
 		return nil, err
@@ -193,7 +195,7 @@ func (b *Browser) MailMkfolder(o MailOpts, m MailMkfolderOpts) (map[string]any, 
 		X, Y float64
 	}
 	for i := 0; i < 20 && !in.OK; i++ {
-		b.tick(sid, 250*time.Millisecond)
+		b.Tick(sid, 250*time.Millisecond)
 		if err := b.mailCall(sid, "treeInput()", &in); err != nil {
 			return nil, err
 		}
@@ -202,32 +204,32 @@ func (b *Browser) MailMkfolder(o MailOpts, m MailMkfolderOpts) (map[string]any, 
 		b.mailCloseMenus(sid)
 		return nil, errors.New("not created: Outlook did not show the new-folder name box")
 	}
-	if err := b.mouse(sid, in.X, in.Y, "left"); err != nil {
+	if err := b.Mouse(sid, in.X, in.Y, "left"); err != nil {
 		return nil, err
 	}
-	if err := b.callWatch(sid, "Input.insertText", map[string]any{"text": name}, nil); err != nil {
+	if err := b.CallWatch(sid, "Input.insertText", map[string]any{"text": name}, nil); err != nil {
 		return nil, err
 	}
-	b.tick(sid, 300*time.Millisecond)
+	b.Tick(sid, 300*time.Millisecond)
 	var typed struct{ Value string }
 	_ = b.mailCall(sid, "treeInputValue()", &typed)
 	if typed.Value != name {
 		b.mailCloseMenus(sid)
 		return nil, fmt.Errorf("not created: the name box holds %q instead of %q", typed.Value, name)
 	}
-	if err := b.pressOn(sid, "Enter"); err != nil {
+	if err := b.PressOn(sid, "Enter"); err != nil {
 		return nil, err
 	}
 
 	// 5. Verify by listing again.
 	for i := 0; i < 20; i++ {
-		b.tick(sid, 400*time.Millisecond)
+		b.Tick(sid, 400*time.Millisecond)
 		var now []MailFolder
 		if err := b.mailCall(sid, "folders()", &now); err != nil {
 			return nil, err
 		}
 		for _, f := range now {
-			if f.Account == account && foldText(f.Name) == want {
+			if f.Account == account && browser.FoldText(f.Name) == want {
 				out["created"], out["path"] = true, f.Path
 				return out, nil
 			}
@@ -248,7 +250,7 @@ type paneItem struct {
 	X, Y     float64
 }
 
-func (b *Browser) mailPaneItems(sid string) ([]paneItem, error) {
+func (b *Client) mailPaneItems(sid string) ([]paneItem, error) {
 	var its []paneItem
 	err := b.mailCall(sid, "paneItems()", &its)
 	return its, err
@@ -256,7 +258,7 @@ func (b *Browser) mailPaneItems(sid string) ([]paneItem, error) {
 
 // mailPaneToggle opens (want "true") or closes ("false") the entry with this key by a
 // real click on its chevron, and reports whether the state changed to want.
-func (b *Browser) mailPaneToggle(sid, key, want string) bool {
+func (b *Client) mailPaneToggle(sid, key, want string) bool {
 	state := func() (paneItem, bool) {
 		its, err := b.mailPaneItems(sid)
 		if err != nil {
@@ -280,11 +282,11 @@ func (b *Browser) mailPaneToggle(sid, key, want string) bool {
 		if !it.Has {
 			return false
 		}
-		if b.mouse(sid, it.X, it.Y, "left") != nil {
+		if b.Mouse(sid, it.X, it.Y, "left") != nil {
 			return false
 		}
 		for i := 0; i < 8; i++ {
-			b.tick(sid, 150*time.Millisecond)
+			b.Tick(sid, 150*time.Millisecond)
 			if cur, ok := state(); ok && cur.Expanded == want {
 				return true
 			}
@@ -301,7 +303,7 @@ type paneExpansion struct {
 
 // mailExpandAll opens every collapsed mailbox and folder, one level per round,
 // until nothing collapsed is left.
-func (b *Browser) mailExpandAll(sid string) paneExpansion {
+func (b *Client) mailExpandAll(sid string) paneExpansion {
 	var ex paneExpansion
 	stuck := map[string]bool{}
 	for round := 0; round < 8; round++ {
@@ -321,18 +323,18 @@ func (b *Browser) mailExpandAll(sid string) paneExpansion {
 				stuck[it.Key] = true
 				ex.Stuck = append(ex.Stuck, it.Key)
 			}
-			b.tick(sid, 200*time.Millisecond)
+			b.Tick(sid, 200*time.Millisecond)
 		}
 		if !did {
 			break
 		}
-		b.tick(sid, 300*time.Millisecond)
+		b.Tick(sid, 300*time.Millisecond)
 	}
 	return ex
 }
 
 // mailCollapse closes again what mailExpandAll opened, deepest first.
-func (b *Browser) mailCollapse(sid string, keys []string) {
+func (b *Client) mailCollapse(sid string, keys []string) {
 	for i := len(keys) - 1; i >= 0; i-- {
 		b.mailPaneToggle(sid, keys[i], "false")
 	}

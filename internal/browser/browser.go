@@ -112,7 +112,7 @@ func (b *Browser) Close() {
 	}
 }
 
-func (b *Browser) call(session, method string, params, out any) error {
+func (b *Browser) Call(session, method string, params, out any) error {
 	c, err := b.Connect()
 	if err != nil {
 		return err
@@ -125,7 +125,7 @@ func (b *Browser) call(session, method string, params, out any) error {
 // callWatch is call() for commands that a JavaScript dialog can block (input
 // events, insertText, evaluate). If a dialog opens while waiting, it returns at
 // once with errDialogOpened instead of hanging until the dialog is answered.
-func (b *Browser) callWatch(sid, method string, params, out any) error {
+func (b *Browser) CallWatch(sid, method string, params, out any) error {
 	c, err := b.Connect()
 	if err != nil {
 		return err
@@ -154,7 +154,7 @@ func (b *Browser) Version() (string, error) {
 	var v struct {
 		Product string `json:"product"`
 	}
-	err := b.call("", "Browser.getVersion", nil, &v)
+	err := b.Call("", "Browser.getVersion", nil, &v)
 	return v.Product, err
 }
 
@@ -165,7 +165,7 @@ func (b *Browser) Tabs() ([]Tab, error) {
 			TargetID, Type, Title, URL string
 		} `json:"targetInfos"`
 	}
-	if err := b.call("", "Target.getTargets", nil, &r); err != nil {
+	if err := b.Call("", "Target.getTargets", nil, &r); err != nil {
 		return nil, err
 	}
 	var tabs []Tab
@@ -173,7 +173,7 @@ func (b *Browser) Tabs() ([]Tab, error) {
 		if t.Type != "page" {
 			continue
 		}
-		tabs = append(tabs, Tab{Index: len(tabs), ID: shortID(t.TargetID), Title: t.Title, URL: t.URL, targetID: t.TargetID})
+		tabs = append(tabs, Tab{Index: len(tabs), ID: ShortID(t.TargetID), Title: t.Title, URL: t.URL, targetID: t.TargetID})
 	}
 	sel := b.selectedIn(tabs)
 	for i := range tabs {
@@ -191,7 +191,7 @@ func (b *Browser) rawTargets() ([]rawTarget, error) {
 	var r struct {
 		TargetInfos []rawTarget `json:"targetInfos"`
 	}
-	err := b.call("", "Target.getTargets", nil, &r)
+	err := b.Call("", "Target.getTargets", nil, &r)
 	return r.TargetInfos, err
 }
 
@@ -199,7 +199,7 @@ func (b *Browser) targetURL(id string) (string, error) {
 	var r struct {
 		TargetInfo rawTarget `json:"targetInfo"`
 	}
-	err := b.call("", "Target.getTargetInfo", map[string]any{"targetId": id}, &r)
+	err := b.Call("", "Target.getTargetInfo", map[string]any{"targetId": id}, &r)
 	return r.TargetInfo.URL, err
 }
 
@@ -215,7 +215,7 @@ func (b *Browser) Mode() string {
 	return "separate user-data-dir (clone/test profile)"
 }
 
-func shortID(id string) string {
+func ShortID(id string) string {
 	if len(id) > 8 {
 		return id[:8]
 	}
@@ -271,7 +271,7 @@ func (b *Browser) enable(sid string) error {
 		return nil
 	}
 	for _, m := range []string{"Page.enable", "Runtime.enable", "Log.enable", "Network.enable"} {
-		if err := b.callT(sid, m, nil, nil, 3*time.Second); err != nil {
+		if err := b.CallT(sid, m, nil, nil, 3*time.Second); err != nil {
 			if b.ev.dialog(sid) != nil {
 				return nil
 			}
@@ -291,7 +291,7 @@ var errBlocked = errors.New("this tab is not responding. Most likely a JavaScrip
 	"opened before this connection is blocking it, or a script is stuck. If Edge shows a dialog, answer it there; " +
 	"otherwise close the tab (`close <tab>`) or select another one")
 
-func (b *Browser) callT(sid, method string, params, out any, d time.Duration) error {
+func (b *Browser) CallT(sid, method string, params, out any, d time.Duration) error {
 	c, err := b.Connect()
 	if err != nil {
 		return err
@@ -301,7 +301,7 @@ func (b *Browser) callT(sid, method string, params, out any, d time.Duration) er
 	return c.Call(ctx, sid, method, params, out)
 }
 
-func (b *Browser) session(targetID string) (string, error) {
+func (b *Browser) Session(targetID string) (string, error) {
 	b.mu.Lock()
 	s, ok := b.sessions[targetID]
 	b.mu.Unlock()
@@ -311,7 +311,7 @@ func (b *Browser) session(targetID string) (string, error) {
 	var r struct {
 		SessionID string `json:"sessionId"`
 	}
-	if err := b.call("", "Target.attachToTarget", map[string]any{"targetId": targetID, "flatten": true}, &r); err != nil {
+	if err := b.Call("", "Target.attachToTarget", map[string]any{"targetId": targetID, "flatten": true}, &r); err != nil {
 		return "", err
 	}
 	b.mu.Lock()
@@ -322,12 +322,12 @@ func (b *Browser) session(targetID string) (string, error) {
 }
 
 // on resolves a tab and returns its session.
-func (b *Browser) on(tab string) (sid, targetID string, err error) {
+func (b *Browser) On(tab string) (sid, targetID string, err error) {
 	targetID, err = b.resolve(tab)
 	if err != nil {
 		return "", "", err
 	}
-	sid, err = b.session(targetID)
+	sid, err = b.Session(targetID)
 	return sid, targetID, err
 }
 
@@ -337,7 +337,7 @@ func (b *Browser) Select(tab string) (Tab, error) {
 	if err != nil {
 		return Tab{}, err
 	}
-	_ = b.call("", "Target.activateTarget", map[string]any{"targetId": id}, nil)
+	_ = b.Call("", "Target.activateTarget", map[string]any{"targetId": id}, nil)
 	b.selected = id
 	saveSelected(id)
 	return b.tabInfo(id)
@@ -364,12 +364,12 @@ func (b *Browser) NewTab(url string) (Tab, error) {
 	var r struct {
 		TargetID string `json:"targetId"`
 	}
-	if err := b.call("", "Target.createTarget", map[string]any{"url": url}, &r); err != nil {
+	if err := b.Call("", "Target.createTarget", map[string]any{"url": url}, &r); err != nil {
 		return Tab{}, err
 	}
 	b.selected = r.TargetID
 	saveSelected(r.TargetID)
-	sid, err := b.session(r.TargetID)
+	sid, err := b.Session(r.TargetID)
 	if err == nil {
 		if url != "about:blank" {
 			b.waitFresh(sid, 30*time.Second)
@@ -386,14 +386,14 @@ func (b *Browser) CloseTab(tab string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := b.call("", "Target.closeTarget", map[string]any{"targetId": id}, nil); err != nil {
+	if err := b.Call("", "Target.closeTarget", map[string]any{"targetId": id}, nil); err != nil {
 		return "", err
 	}
 	if b.selected == id {
 		b.selected = ""
 		saveSelected("")
 	}
-	return shortID(id), nil
+	return ShortID(id), nil
 }
 
 // Navigate loads url in a tab and waits for the DOM to be ready.
@@ -405,7 +405,7 @@ func (b *Browser) Navigate(tab, url string) (*Feedback, error) {
 		var r struct {
 			ErrorText string `json:"errorText"`
 		}
-		if err := b.call(sid, "Page.navigate", map[string]any{"url": url}, &r); err != nil {
+		if err := b.Call(sid, "Page.navigate", map[string]any{"url": url}, &r); err != nil {
 			return "", err
 		}
 		if r.ErrorText != "" {
@@ -425,14 +425,14 @@ func (b *Browser) Back(tab string) (*Feedback, error) {
 				URL string `json:"url"`
 			} `json:"entries"`
 		}
-		if err := b.call(sid, "Page.getNavigationHistory", nil, &h); err != nil {
+		if err := b.Call(sid, "Page.getNavigationHistory", nil, &h); err != nil {
 			return "", err
 		}
 		if h.CurrentIndex == 0 {
 			return "", errors.New("no history to go back to in this tab")
 		}
 		prev := h.Entries[h.CurrentIndex-1]
-		if err := b.call(sid, "Page.navigateToHistoryEntry", map[string]any{"entryId": prev.ID}, nil); err != nil {
+		if err := b.Call(sid, "Page.navigateToHistoryEntry", map[string]any{"entryId": prev.ID}, nil); err != nil {
 			return "", err
 		}
 		return "went back to " + prev.URL, nil
@@ -476,7 +476,7 @@ func (b *Browser) waitLoad(sid string, max time.Duration) bool {
 }
 
 // eval runs JS in the page and JSON-decodes the value into out.
-func (b *Browser) eval(sid, expr string, out any) error { return b.evalT(sid, expr, out, 0) }
+func (b *Browser) EvalIn(sid, expr string, out any) error { return b.evalT(sid, expr, out, 0) }
 
 func (b *Browser) evalT(sid, expr string, out any, timeout time.Duration) error {
 	if d := b.ev.dialog(sid); d != nil {
@@ -506,7 +506,7 @@ func (b *Browser) evalT(sid, expr string, out any, timeout time.Duration) error 
 		err = c.Call(ctx, sid, "Runtime.evaluate", params, &r)
 		cancel()
 	} else {
-		err = b.callWatch(sid, "Runtime.evaluate", params, &r)
+		err = b.CallWatch(sid, "Runtime.evaluate", params, &r)
 	}
 	if err != nil {
 		if d := b.ev.dialog(sid); d != nil {
@@ -574,7 +574,7 @@ func fixLines(s string, userLines int) string {
 // Results are made JSON-safe (DOM elements are described), console output is
 // captured, and the value is cut to maxChars of JSON.
 func (b *Browser) Eval(tab, code string, maxChars int) (*EvalResult, error) {
-	sid, id, err := b.on(tab)
+	sid, id, err := b.On(tab)
 	if err != nil {
 		return nil, err
 	}
@@ -585,11 +585,11 @@ func (b *Browser) Eval(tab, code string, maxChars int) (*EvalResult, error) {
 	userLines := strings.Count(code, "\n") + 1
 	before, _ := b.targetURL(id)
 	asExpr := !regexp.MustCompile(`(^|[;{}\s])return\b`).MatchString(code)
-	err = b.eval(sid, evalWrap(code, asExpr), &r)
+	err = b.EvalIn(sid, evalWrap(code, asExpr), &r)
 	if err != nil && asExpr && strings.Contains(err.Error(), "SyntaxError") {
 		// Not an expression: run it as statements.
 		r = EvalResult{}
-		err = b.eval(sid, evalWrap(code, false), &r)
+		err = b.EvalIn(sid, evalWrap(code, false), &r)
 	}
 	if err != nil {
 		return nil, errors.New(fixLines(err.Error(), userLines))
@@ -622,7 +622,7 @@ func (b *Browser) Eval(tab, code string, maxChars int) (*EvalResult, error) {
 // Query returns structured data for elements matching a CSS selector (read-only):
 // tag, text, href/src/value, id, plus any requested attributes ("html" = outerHTML).
 func (b *Browser) Query(tab, selector string, attrs []string, limit, chars int) (any, error) {
-	sid, _, err := b.on(tab)
+	sid, _, err := b.On(tab)
 	if err != nil {
 		return nil, err
 	}
@@ -638,7 +638,7 @@ func (b *Browser) Query(tab, selector string, attrs []string, limit, chars int) 
 	sj, _ := json.Marshal(selector)
 	aj, _ := json.Marshal(attrs)
 	var out map[string]any
-	if err := b.eval(sid, fmt.Sprintf("(%s)(%s, %s, %d, %d)", queryJS, sj, aj, limit, chars), &out); err != nil {
+	if err := b.EvalIn(sid, fmt.Sprintf("(%s)(%s, %s, %d, %d)", queryJS, sj, aj, limit, chars), &out); err != nil {
 		return nil, err
 	}
 	if e, ok := out["error"].(string); ok {
@@ -652,7 +652,7 @@ func (b *Browser) Query(tab, selector string, attrs []string, limit, chars int) 
 // selector limits it to the elements matching a CSS selector (all visible matches,
 // separated by ---), e.g. the open email body in Gmail: "div[role=main] .a3s".
 func (b *Browser) Text(tab string, maxChars int, main bool, selector string) (string, error) {
-	sid, id, err := b.on(tab)
+	sid, id, err := b.On(tab)
 	if err != nil {
 		return "", err
 	}
@@ -662,7 +662,7 @@ func (b *Browser) Text(tab string, maxChars int, main bool, selector string) (st
 	}
 	if selector != "" {
 		sj, _ := json.Marshal(selector)
-		if err := b.eval(sid, fmt.Sprintf("(%s)(%s)", selectorTextJS, sj), &r); err != nil {
+		if err := b.EvalIn(sid, fmt.Sprintf("(%s)(%s)", selectorTextJS, sj), &r); err != nil {
 			return "", err
 		}
 		if r.Error != "" {
@@ -672,10 +672,10 @@ func (b *Browser) Text(tab string, maxChars int, main bool, selector string) (st
 			return "", fmt.Errorf("no element matches %q", selector)
 		}
 	} else if main {
-		err = b.eval(sid, mainTextJS+"()", &r)
+		err = b.EvalIn(sid, mainTextJS+"()", &r)
 	} else {
 		r.Root = "body"
-		err = b.eval(sid, "document.body ? document.body.innerText : ''", &r.Text)
+		err = b.EvalIn(sid, "document.body ? document.body.innerText : ''", &r.Text)
 	}
 	if err != nil {
 		return "", err
@@ -694,7 +694,7 @@ func (b *Browser) Text(tab string, maxChars int, main bool, selector string) (st
 
 // Snapshot lists headings and interactive elements with refs usable by Click/Type.
 func (b *Browser) Snapshot(tab string, limit int) (string, error) {
-	sid, id, err := b.on(tab)
+	sid, id, err := b.On(tab)
 	if err != nil {
 		return "", err
 	}
@@ -702,7 +702,7 @@ func (b *Browser) Snapshot(tab string, limit int) (string, error) {
 		limit = 400
 	}
 	var lines []string
-	if err := b.eval(sid, fmt.Sprintf("(%s)(%d)", snapshotJS, limit), &lines); err != nil {
+	if err := b.EvalIn(sid, fmt.Sprintf("(%s)(%d)", snapshotJS, limit), &lines); err != nil {
 		return "", err
 	}
 	t, _ := b.tabInfo(id)
@@ -722,7 +722,7 @@ type located struct {
 func (b *Browser) locate(sid, target string) (located, error) {
 	var p located
 	t, _ := json.Marshal(target)
-	if err := b.eval(sid, fmt.Sprintf("(%s)(%s)", locateJS, t), &p); err != nil {
+	if err := b.EvalIn(sid, fmt.Sprintf("(%s)(%s)", locateJS, t), &p); err != nil {
 		return p, err
 	}
 	if !p.Found {
@@ -785,7 +785,7 @@ func (b *Browser) Click(tab, target string, force bool) (*Feedback, error) {
 			{"type": "mousePressed", "x": p.X, "y": p.Y, "button": "left", "clickCount": 1},
 			{"type": "mouseReleased", "x": p.X, "y": p.Y, "button": "left", "clickCount": 1},
 		} {
-			if err := b.callWatch(sid, "Input.dispatchMouseEvent", ev, nil); err != nil {
+			if err := b.CallWatch(sid, "Input.dispatchMouseEvent", ev, nil); err != nil {
 				if errors.Is(err, errDialogOpened) {
 					return "clicked " + p.Desc + " (it opened a dialog)", nil
 				}
@@ -822,7 +822,7 @@ func (b *Browser) Type(tab, target, text string, submit, appendText bool) (*Feed
 		warn = append(warn, p.warnings()...)
 		t, _ := json.Marshal(target)
 		var f struct{ Focused, Editable bool }
-		if err := b.eval(sid, fmt.Sprintf("(%s)(%s, %v)", focusJS, t, !appendText), &f); err != nil {
+		if err := b.EvalIn(sid, fmt.Sprintf("(%s)(%s, %v)", focusJS, t, !appendText), &f); err != nil {
 			return "", err
 		}
 		if !f.Editable {
@@ -831,7 +831,7 @@ func (b *Browser) Type(tab, target, text string, submit, appendText bool) (*Feed
 		if !f.Focused {
 			warn = append(warn, "could not focus "+p.Desc+"; text may have gone elsewhere")
 		}
-		if err := b.callWatch(sid, "Input.insertText", map[string]any{"text": text}, nil); err != nil {
+		if err := b.CallWatch(sid, "Input.insertText", map[string]any{"text": text}, nil); err != nil {
 			if errors.Is(err, errDialogOpened) {
 				return "typing into " + p.Desc + " opened a dialog", nil
 			}
@@ -842,7 +842,7 @@ func (b *Browser) Type(tab, target, text string, submit, appendText bool) (*Feed
 			Value    string
 			Password bool
 		}
-		if b.eval(sid, fmt.Sprintf("(%s)(%s)", readValueJS, t), &rv) == nil && rv.Found {
+		if b.EvalIn(sid, fmt.Sprintf("(%s)(%s)", readValueJS, t), &rv) == nil && rv.Found {
 			v := rv.Value
 			if !appendText && v != text {
 				warn = append(warn, "field value differs from what was typed (the page may reformat, autocomplete or limit input)")
@@ -855,7 +855,7 @@ func (b *Browser) Type(tab, target, text string, submit, appendText bool) (*Feed
 			value = &v
 		}
 		if submit {
-			if err := b.pressOn(sid, "Enter"); err != nil && !errors.Is(err, errDialogOpened) {
+			if err := b.PressOn(sid, "Enter"); err != nil && !errors.Is(err, errDialogOpened) {
 				return "", err
 			}
 			return "typed into " + p.Desc + " and pressed Enter", nil
@@ -872,7 +872,7 @@ func (b *Browser) Type(tab, target, text string, submit, appendText bool) (*Feed
 // Press sends a key or chord such as "Enter", "Escape", "Control+A".
 func (b *Browser) Press(tab, key string) (*Feedback, error) {
 	return b.observe("press", tab, func(sid, _ string) (string, error) {
-		err := b.pressOn(sid, key)
+		err := b.PressOn(sid, key)
 		if errors.Is(err, errDialogOpened) {
 			return "pressed " + key + " (it opened a dialog)", nil
 		}
@@ -880,7 +880,7 @@ func (b *Browser) Press(tab, key string) (*Feedback, error) {
 	})
 }
 
-func (b *Browser) pressOn(sid, chord string) error {
+func (b *Browser) PressOn(sid, chord string) error {
 	parts := strings.Split(chord, "+")
 	key := parts[len(parts)-1]
 	mods := 0
@@ -903,21 +903,21 @@ func (b *Browser) pressOn(sid, chord string) error {
 	} else {
 		down["type"] = "rawKeyDown"
 	}
-	if err := b.callWatch(sid, "Input.dispatchKeyEvent", down, nil); err != nil {
+	if err := b.CallWatch(sid, "Input.dispatchKeyEvent", down, nil); err != nil {
 		return err
 	}
-	return b.callWatch(sid, "Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": k.key, "code": k.code, "windowsVirtualKeyCode": k.vk, "modifiers": mods}, nil)
+	return b.CallWatch(sid, "Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": k.key, "code": k.code, "windowsVirtualKeyCode": k.vk, "modifiers": mods}, nil)
 }
 
 // Scroll wheels the page by dy CSS pixels (negative = up).
 func (b *Browser) Scroll(tab string, dy float64) error {
-	sid, _, err := b.on(tab)
+	sid, _, err := b.On(tab)
 	if err != nil {
 		return err
 	}
 	var vp struct{ W, H float64 }
-	_ = b.eval(sid, "({W: innerWidth, H: innerHeight})", &vp)
-	err = b.call(sid, "Input.dispatchMouseEvent", map[string]any{
+	_ = b.EvalIn(sid, "({W: innerWidth, H: innerHeight})", &vp)
+	err = b.Call(sid, "Input.dispatchMouseEvent", map[string]any{
 		"type": "mouseWheel", "x": vp.W / 2, "y": vp.H / 2, "deltaX": 0, "deltaY": dy,
 	}, nil)
 	time.Sleep(400 * time.Millisecond) // wheel scrolling is applied asynchronously
@@ -926,7 +926,7 @@ func (b *Browser) Scroll(tab string, dy float64) error {
 
 // WaitFor polls until target exists or timeout.
 func (b *Browser) WaitFor(tab, target string, timeout time.Duration) error {
-	sid, _, err := b.on(tab)
+	sid, _, err := b.On(tab)
 	if err != nil {
 		return err
 	}
@@ -934,7 +934,7 @@ func (b *Browser) WaitFor(tab, target string, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
 		var ok bool
-		if b.eval(sid, fmt.Sprintf("(%s)(%s, true)", locateJS, t), &struct{ Found *bool }{&ok}) == nil && ok {
+		if b.EvalIn(sid, fmt.Sprintf("(%s)(%s, true)", locateJS, t), &struct{ Found *bool }{&ok}) == nil && ok {
 			return nil
 		}
 		time.Sleep(250 * time.Millisecond)
@@ -944,12 +944,12 @@ func (b *Browser) WaitFor(tab, target string, timeout time.Duration) error {
 
 // Dialog accepts or dismisses a pending alert/confirm/prompt (they block the page).
 func (b *Browser) Dialog(tab string, accept bool, promptText string) (string, error) {
-	sid, _, err := b.on(tab)
+	sid, _, err := b.On(tab)
 	if err != nil {
 		return "", err
 	}
 	d := b.ev.dialog(sid)
-	if err := b.call(sid, "Page.handleJavaScriptDialog", map[string]any{"accept": accept, "promptText": promptText}, nil); err != nil {
+	if err := b.Call(sid, "Page.handleJavaScriptDialog", map[string]any{"accept": accept, "promptText": promptText}, nil); err != nil {
 		if strings.Contains(err.Error(), "No dialog") {
 			return "", errors.New("no dialog is open in this tab")
 		}
@@ -967,17 +967,17 @@ func (b *Browser) Dialog(tab string, accept bool, promptText string) (string, er
 
 // Screenshot returns PNG bytes. The tab is brought to front first (background tabs don't paint).
 func (b *Browser) Screenshot(tab string, fullPage bool) ([]byte, error) {
-	sid, id, err := b.on(tab)
+	sid, id, err := b.On(tab)
 	if err != nil {
 		return nil, err
 	}
-	_ = b.call("", "Target.activateTarget", map[string]any{"targetId": id}, nil)
+	_ = b.Call("", "Target.activateTarget", map[string]any{"targetId": id}, nil)
 	params := map[string]any{"format": "png"}
 	if fullPage {
 		var m struct {
 			CSSContentSize struct{ Width, Height float64 } `json:"cssContentSize"`
 		}
-		if err := b.call(sid, "Page.getLayoutMetrics", nil, &m); err == nil {
+		if err := b.Call(sid, "Page.getLayoutMetrics", nil, &m); err == nil {
 			params["captureBeyondViewport"] = true
 			params["clip"] = map[string]any{"x": 0, "y": 0, "width": m.CSSContentSize.Width, "height": m.CSSContentSize.Height, "scale": 1}
 		}
@@ -985,7 +985,7 @@ func (b *Browser) Screenshot(tab string, fullPage bool) ([]byte, error) {
 	var r struct {
 		Data string `json:"data"`
 	}
-	if err := b.call(sid, "Page.captureScreenshot", params, &r); err != nil {
+	if err := b.Call(sid, "Page.captureScreenshot", params, &r); err != nil {
 		return nil, err
 	}
 	return base64.StdEncoding.DecodeString(r.Data)
@@ -999,3 +999,6 @@ func loadSelected() string {
 	return strings.TrimSpace(string(b))
 }
 func saveSelected(id string) { _ = os.WriteFile(stateFile(), []byte(id), 0o600) }
+
+// TargetID returns the full CDP target id (ID is its short form).
+func (t Tab) TargetID() string { return t.targetID }

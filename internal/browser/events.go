@@ -289,7 +289,7 @@ func firstLine(s string) string {
 // dialogs, page errors, and tabs it opened (which become the selected tab).
 func (b *Browser) observe(name, tab string, action func(sid, targetID string) (string, error)) (*Feedback, error) {
 	start := time.Now()
-	sid, targetID, err := b.on(tab)
+	sid, targetID, err := b.On(tab)
 	if err != nil {
 		return nil, err
 	}
@@ -307,7 +307,7 @@ func (b *Browser) observe(name, tab string, action func(sid, targetID string) (s
 
 	// Settle: give the page a moment to react, then wait for any navigation it started.
 	time.Sleep(350 * time.Millisecond)
-	fb := &Feedback{Action: name, Detail: detail, Tab: shortID(targetID), FromURL: fromURL}
+	fb := &Feedback{Action: name, Detail: detail, Tab: ShortID(targetID), FromURL: fromURL}
 	fb.Answered = b.autoAnswer(sid)
 	if len(fb.Answered) > 0 {
 		time.Sleep(300 * time.Millisecond)
@@ -335,7 +335,7 @@ func (b *Browser) observe(name, tab string, action func(sid, targetID string) (s
 			continue
 		}
 		if t.OpenerID == targetID || fb.NewTab == nil {
-			nsid, err := b.session(t.TargetID)
+			nsid, err := b.Session(t.TargetID)
 			if err == nil && !b.waitFresh(nsid, 15*time.Second) {
 				fb.Warnings = append(fb.Warnings, "the new tab was still loading after 15s")
 			}
@@ -351,7 +351,7 @@ func (b *Browser) observe(name, tab string, action func(sid, targetID string) (s
 	reportID, reportSID := targetID, sid
 	if fb.NewTab != nil {
 		reportID = fb.NewTab.targetID
-		reportSID, _ = b.session(reportID)
+		reportSID, _ = b.Session(reportID)
 		fb.Next = "the action opened a new tab; it is now the selected tab"
 	}
 	info, _ := b.tabInfo(reportID)
@@ -397,7 +397,7 @@ func (b *Browser) autoAnswer(sid string) []string {
 		if d == nil {
 			break
 		}
-		if err := b.callT(sid, "Page.handleJavaScriptDialog", map[string]any{"accept": b.OnDialog == "accept"}, nil, 5*time.Second); err != nil {
+		if err := b.CallT(sid, "Page.handleJavaScriptDialog", map[string]any{"accept": b.OnDialog == "accept"}, nil, 5*time.Second); err != nil {
 			break
 		}
 		b.ev.mu.Lock()
