@@ -195,6 +195,27 @@ func (m *master) portalHandler(port int, token string) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write(jpg)
 	}))
+	// Remote control: a click, wheel turn or key from the Screen panel, replayed in the tab. POST, so the
+	// Origin check applies like for every other action.
+	mux.HandleFunc("/api/input", api(true, func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Profile string              `json:"profile"`
+			Tab     string              `json:"tab"`
+			Input   browser.RemoteInput `json:"input"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&in); err != nil {
+			writeJSON(w, Response{Error: "bad request: " + err.Error()})
+			return
+		}
+		m.touch()
+		lp, err := m.pick(RunRequest{Profile: in.Profile})
+		if err != nil {
+			writeJSON(w, Response{Error: err.Error()})
+			return
+		}
+		what, err := lp.local.B.Remote(in.Tab, in.Input)
+		writeJSON(w, encode(map[string]any{"did": what}, err))
+	}))
 	mux.HandleFunc("/api/node/kill", api(true, func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			PID int `json:"pid"`

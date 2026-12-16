@@ -52,7 +52,7 @@ main>section{flex:1;min-height:0;min-width:0;display:flex}
 .row{margin-bottom:8px}
 @media(max-width:900px){html,body{height:auto;overflow:auto}main{display:block;overflow:visible}main>section{display:block}.cols,.split{display:block}.col{display:block}.card{margin-bottom:12px}.scroll,#cache-wrap,#tree{max-height:60vh}}
 .screen{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;background:#000;border:1px solid var(--line);border-radius:6px;overflow:hidden}
-.screen img{max-width:100%;max-height:100%;object-fit:contain;display:block}.screen .ph{color:#888;padding:20px;text-align:center}.screen{position:relative}.screen:fullscreen{border:0;border-radius:0}.screen:fullscreen img{width:100%;height:100%}.fsb{position:absolute;right:8px;bottom:8px;width:30px;height:30px;padding:0;border-radius:6px;border:0;background:rgba(0,0,0,.55);color:#fff;font-size:17px;line-height:30px;cursor:pointer;opacity:0;transition:opacity .15s}.screen:hover .fsb,.fsb:focus-visible,.screen:fullscreen .fsb{opacity:1}.fsb:hover{background:rgba(0,0,0,.8)}
+.screen img{max-width:100%;max-height:100%;object-fit:contain;display:block}.screen .ph{color:#888;padding:20px;text-align:center}.screen{position:relative}.screen:fullscreen{border:0;border-radius:0}.screen.ctl{cursor:crosshair;outline:2px solid #d9534f;outline-offset:-2px}.screen.ctl:focus{outline-color:#d9534f}.rip{position:absolute;width:22px;height:22px;margin:-11px 0 0 -11px;border:2px solid #ff5a4f;border-radius:50%;pointer-events:none;animation:rip .5s ease-out forwards}@keyframes rip{from{opacity:1;transform:scale(.4)}to{opacity:0;transform:scale(1.6)}}#sc-ctl.on{background:#d9534f;color:#fff;border-color:#d9534f}.screen:fullscreen img{width:100%;height:100%}.fsb{position:absolute;right:8px;bottom:8px;width:30px;height:30px;padding:0;border-radius:6px;border:0;background:rgba(0,0,0,.55);color:#fff;font-size:17px;line-height:30px;cursor:pointer;opacity:0;transition:opacity .15s}.screen:hover .fsb,.fsb:focus-visible,.screen:fullscreen .fsb{opacity:1}.fsb:hover{background:rgba(0,0,0,.8)}
 .live{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--mut);margin-right:6px}.live.on{background:var(--bad);animation:pulse 1.2s infinite}@keyframes pulse{50%{opacity:.35}}
 </style></head><body>
 <header><h1>edgeai portal</h1>
@@ -105,8 +105,8 @@ main>section{flex:1;min-height:0;min-width:0;display:flex}
      <label>speed <select id="sc-fps"><option value="1">1 fps</option><option value="2" selected>2 fps</option><option value="4">4 fps</option></select></label>
      <label>quality <select id="sc-q"><option value="30">low</option><option value="50" selected>medium</option><option value="80">high</option></select></label>
      <label>width <select id="sc-w"><option value="800">800</option><option value="1100" selected>1100</option><option value="0">full</option></select></label>
-     <span class="mut">follows the tab in the box above (else the selected one); it never switches tabs</span></div>
-    <div class="screen" id="sc-box"><div class="ph" id="sc-ph">Start live to watch the browser, or run the screenshot command.</div><img id="pg-img" class="hide" alt="screen"><button class="fsb" id="sc-fs" title="Fullscreen (double-click)" aria-label="Fullscreen">&#x26F6;</button></div>
+     <button class="b" id="sc-ctl" title="Send your clicks, scrolling and typing on the image to the browser tab">Control: off</button><span class="mut">follows the tab in the box above (else the selected one); it never switches tabs</span></div>
+    <div class="screen" id="sc-box" tabindex="0"><div class="ph" id="sc-ph">Start live to watch the browser, or run the screenshot command.</div><img id="pg-img" class="hide" alt="screen"><button class="fsb" id="sc-fs" title="Fullscreen (double-click)" aria-label="Fullscreen">&#x26F6;</button></div>
    </div>
   </div>
  </div>
@@ -207,7 +207,25 @@ $('#pg-run').onclick=async()=>{await runCmd($('#pg-cmd').value,split($('#pg-args
 $('#pg-args').addEventListener('keydown',e=>{if(e.key==='Enter')$('#pg-run').click()});
 document.querySelectorAll('[data-q]').forEach(b=>b.onclick=()=>runCmd(b.dataset.q,[]));
 function toggleFs(){const b=$('#sc-box');if(document.fullscreenElement)document.exitFullscreen();else if(b.requestFullscreen)b.requestFullscreen().catch(()=>{})}
-$('#sc-fs').onclick=e=>{e.stopPropagation();toggleFs()};$('#sc-box').ondblclick=toggleFs;
+let ctl=false,sendQ=Promise.resolve(),lastWheel=0,wheelAcc=0;
+function sendInput(input){sendQ=sendQ.then(()=>api('/api/input',{profile:$('#pg-profile').value,tab:$('#pg-tab').value.trim(),input})).then(r=>{if(r&&r.error)$('#sc-info').textContent='· '+String(r.error).slice(0,140)}).catch(e=>{$('#sc-info').textContent='· '+e.message.slice(0,140)});setTimeout(frame,200);setTimeout(frame,700)}
+// where a pointer event landed on the picture, as fractions of it (the image is letterboxed inside the box)
+function imgPos(e){const img=$('#pg-img');if(img.classList.contains('hide')||!img.naturalWidth)return null;const r=img.getBoundingClientRect();
+ const sc=Math.min(r.width/img.naturalWidth,r.height/img.naturalHeight),w=img.naturalWidth*sc,h=img.naturalHeight*sc,l=r.left+(r.width-w)/2,t=r.top+(r.height-h)/2;
+ const x=(e.clientX-l)/w,y=(e.clientY-t)/h;if(x<0||x>1||y<0||y>1)return null;return {x,y,px:e.clientX-$('#sc-box').getBoundingClientRect().left,py:e.clientY-$('#sc-box').getBoundingClientRect().top}}
+function ripple(p){const d=document.createElement('div');d.className='rip';d.style.left=p.px+'px';d.style.top=p.py+'px';$('#sc-box').appendChild(d);setTimeout(()=>d.remove(),600)}
+const mods=e=>(e.altKey?1:0)|(e.ctrlKey?2:0)|(e.metaKey?4:0)|(e.shiftKey?8:0);
+function setCtl(on){ctl=on;$('#sc-ctl').classList.toggle('on',on);$('#sc-ctl').textContent='Control: '+(on?'on':'off');$('#sc-box').classList.toggle('ctl',on);if(on)$('#sc-box').focus()}
+$('#sc-ctl').onclick=()=>setCtl(!ctl);
+$('#sc-fs').onclick=e=>{e.stopPropagation();toggleFs()};
+$('#sc-box').ondblclick=e=>{if(!ctl)toggleFs()};
+$('#sc-box').addEventListener('click',e=>{if(!ctl||e.target.id==='sc-fs')return;$('#sc-box').focus();const p=imgPos(e);if(!p)return;ripple(p);sendInput({kind:'click',x:p.x,y:p.y,clicks:Math.min(e.detail||1,2),mods:mods(e)})});
+$('#sc-box').addEventListener('contextmenu',e=>{if(!ctl)return;e.preventDefault();const p=imgPos(e);if(!p)return;ripple(p);sendInput({kind:'click',x:p.x,y:p.y,button:'right',mods:mods(e)})});
+$('#sc-box').addEventListener('wheel',e=>{if(!ctl)return;const p=imgPos(e);if(!p)return;e.preventDefault();const k=e.deltaMode===1?40:e.deltaMode===2?600:1;wheelAcc+=e.deltaY*k;const now=Date.now();
+ if(now-lastWheel<120)return;lastWheel=now;const dy=wheelAcc;wheelAcc=0;sendInput({kind:'wheel',x:p.x,y:p.y,dy,mods:mods(e)})},{passive:false});
+$('#sc-box').addEventListener('keydown',e=>{if(!ctl||['Shift','Control','Alt','Meta','CapsLock'].includes(e.key))return;if(e.key==='Escape'&&document.fullscreenElement)return;e.preventDefault();
+ let k=e.key;if(k===' ')k='Space';if(k.length===1&&!e.ctrlKey&&!e.altKey&&!e.metaKey){sendInput({kind:'key',key:e.key});return}
+ const m=[e.ctrlKey&&'Control',e.altKey&&'Alt',e.metaKey&&'Meta',e.shiftKey&&k.length>1&&'Shift'].filter(Boolean);sendInput({kind:'key',key:m.concat(k).join('+')})});
 function showFrame(src){const img=$('#pg-img');img.src=src;img.classList.remove('hide');$('#sc-ph').classList.add('hide')}
 let live=false,liveTimer=null,inflight=false,lastBlob=null,frames=0,t0=0;
 function setLive(on){live=on;$('#sc-dot').classList.toggle('on',on);$('#sc-live-t').textContent=on?'Stop live':'Start live';clearInterval(liveTimer);
