@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -126,7 +127,7 @@ func (m *master) portalHandler(port int, token string) http.Handler {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'self'")
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write(portalHTML)
 	})
@@ -172,6 +173,28 @@ func (m *master) portalHandler(port int, token string) http.Handler {
 		writeJSON(w, encode(map[string]any{"profile": lp.spec.Name, "where": lp.spec.Desc()}, nil))
 	}))
 
+	// One JPEG frame of a tab, for the playground's live view. GET, so the cookie (SameSite=Strict) and the
+	// Host check are what protect it: a page on another site cannot embed it.
+	mux.HandleFunc("/api/screen", api(false, func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		m.touch()
+		lp, err := m.pick(RunRequest{Profile: q.Get("profile")})
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		quality, _ := strconv.Atoi(q.Get("q"))
+		width, _ := strconv.Atoi(q.Get("w"))
+		jpg, at, err := lp.local.B.Mirror(q.Get("tab"), quality, width)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		w.Header().Set("X-Frame-Age-Ms", strconv.FormatInt(time.Since(at).Milliseconds(), 10)) // how long the page has not changed
+		w.Header().Set("Content-Type", "image/jpeg")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write(jpg)
+	}))
 	mux.HandleFunc("/api/node/kill", api(true, func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			PID int `json:"pid"`

@@ -55,6 +55,7 @@ type core struct {
 	enabled  map[string]bool   // sessionId -> feedback domains enabled
 	pump     map[string]bool   // sessionId -> page is hidden: force frames while waiting (Teams)
 	leases   leaseBook
+	casts    sync.Map          // targetId -> *screencast (mirror.go)
 
 	wins    []*winSlot          // the window pool (window.go)
 	winOf   map[string]*winSlot // owner -> its window

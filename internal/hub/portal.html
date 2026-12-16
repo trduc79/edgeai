@@ -48,9 +48,12 @@ main>section{flex:1;min-height:0;min-width:0;display:flex}
 #cache-wrap{flex:1;min-height:0;max-height:none;overflow:auto}
 #cache-view{flex:1;min-height:0;display:flex;flex-direction:column}
 #tree{flex:1;min-height:0;max-height:none}
-.scroll pre{max-height:none}.scroll td{word-break:break-word;overflow-wrap:anywhere}:root{color-scheme:light dark}
+.scroll pre{max-height:none}.scroll td{word-break:break-word;overflow-wrap:anywhere}.scroll td:has(button){white-space:nowrap;width:1%}.scroll td button{white-space:nowrap}:root{color-scheme:light dark}
 .row{margin-bottom:8px}
 @media(max-width:900px){html,body{height:auto;overflow:auto}main{display:block;overflow:visible}main>section{display:block}.cols,.split{display:block}.col{display:block}.card{margin-bottom:12px}.scroll,#cache-wrap,#tree{max-height:60vh}}
+.screen{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;background:#000;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.screen img{max-width:100%;max-height:100%;object-fit:contain;display:block}.screen .ph{color:#888;padding:20px;text-align:center}
+.live{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--mut);margin-right:6px}.live.on{background:var(--bad);animation:pulse 1.2s infinite}@keyframes pulse{50%{opacity:.35}}
 </style></head><body>
 <header><h1>edgeai portal</h1>
 <nav><button data-t="overview" class="on">Overview</button><button data-t="cache">Caches</button><button data-t="play">Playground</button></nav>
@@ -84,9 +87,12 @@ main>section{flex:1;min-height:0;min-width:0;display:flex}
 </section>
 <section id="t-play" class="hide">
  <div class="cols">
-  <div class="card"><h2>Profile and tabs</h2>
-   <div class="row"><select id="pg-profile"></select><button class="b" id="pg-tabs">Refresh tabs</button></div>
-   <div class="scroll"><table id="pg-tablist"></table></div></div>
+  <div class="col">
+   <div class="card fill"><h2>Profile and tabs</h2>
+    <div class="row"><select id="pg-profile"></select><button class="b" id="pg-tabs">Refresh tabs</button></div>
+    <div class="scroll"><table id="pg-tablist"></table></div></div>
+   <div class="card fill"><h2>Result <span class="mut" id="pg-time"></span></h2><div class="scroll"><pre id="pg-out">Run a command.</pre></div></div>
+  </div>
   <div class="col">
    <div class="card"><h2>Command</h2>
     <div class="row"><select id="pg-cmd"></select><input id="pg-args" size="34" placeholder="arguments, e.g. https://example.com"></div>
@@ -94,7 +100,14 @@ main>section{flex:1;min-height:0;min-width:0;display:flex}
      <label><input type="checkbox" id="pg-json"> json</label><label><input type="checkbox" id="pg-yes"> yes (apply changes)</label><label><input type="checkbox" id="pg-force"> force</label></div>
     <div class="row"><button class="b p" id="pg-run">Run</button><span class="mut" id="pg-hint"></span><span style="flex:1"></span><b>Quick:</b><button class="b" data-q="tabs">tabs</button><button class="b" data-q="snapshot">snapshot</button><button class="b" data-q="text">text</button><button class="b" data-q="screenshot">screenshot</button><button class="b" data-q="back">back</button></div>
    </div>
-   <div class="card fill"><h2>Result <span class="mut" id="pg-time"></span></h2><div class="scroll"><pre id="pg-out">Run a command.</pre><img id="pg-img" class="shot hide" alt="screenshot"></div></div>
+   <div class="card fill"><h2>Screen <span class="mut" id="sc-info"></span></h2>
+    <div class="row"><button class="b p" id="sc-live"><span class="live" id="sc-dot"></span><span id="sc-live-t">Start live</span></button>
+     <label>speed <select id="sc-fps"><option value="1">1 fps</option><option value="2" selected>2 fps</option><option value="4">4 fps</option></select></label>
+     <label>quality <select id="sc-q"><option value="30">low</option><option value="50" selected>medium</option><option value="80">high</option></select></label>
+     <label>width <select id="sc-w"><option value="800">800</option><option value="1100" selected>1100</option><option value="0">full</option></select></label>
+     <span class="mut">follows the tab in the box above (else the selected one); it never switches tabs</span></div>
+    <div class="screen" id="sc-box"><div class="ph" id="sc-ph">Start live to watch the browser, or run the screenshot command.</div><img id="pg-img" class="hide" alt="screen"></div>
+   </div>
   </div>
  </div>
 </section>
@@ -177,12 +190,12 @@ const cmds={tabs:'list tabs',select:'<tab> make it the default',open:'[url] new 
 $('#pg-cmd').replaceChildren(...Object.keys(cmds).map(c=>el('option',{value:c},c)));
 $('#pg-cmd').onchange=()=>$('#pg-hint').textContent=cmds[$('#pg-cmd').value];$('#pg-cmd').onchange();
 function split(s){const out=[];const re=/"([^"]*)"|(\S+)/g;let m;while(m=re.exec(s))out.push(m[1]!==undefined?m[1]:m[2]);return out}
-async function runCmd(cmd,args,extra={}){const t0=performance.now();$('#pg-out').textContent='Running '+cmd+'…';$('#pg-img').classList.add('hide');
+async function runCmd(cmd,args,extra={}){const t0=performance.now();$('#pg-out').textContent='Running '+cmd+'…';
  const req={cmd,args,tab:$('#pg-tab').value.trim(),limit:parseInt($('#pg-limit').value)||0,json:$('#pg-json').checked,yes:$('#pg-yes').checked,force:$('#pg-force').checked,...extra};
  let r;try{r=await api('/api/run',{profile:$('#pg-profile').value,req})}catch(e){$('#pg-out').textContent=e.message;return}
  $('#pg-time').textContent='· '+Math.round(performance.now()-t0)+' ms';
  if(r.error){$('#pg-out').textContent='Error: '+r.error;return}
- if(r.image){$('#pg-img').src='data:image/png;base64,'+r.image;$('#pg-img').classList.remove('hide');$('#pg-out').textContent='Screenshot';return}
+ if(r.image){showFrame('data:image/png;base64,'+r.image);$('#sc-info').textContent='· screenshot '+new Date().toLocaleTimeString();$('#pg-out').textContent='Screenshot shown in the Screen panel.';return}
  let v=r.result;if(typeof v==='string'){$('#pg-out').textContent=v}else $('#pg-out').textContent=JSON.stringify(v,null,2);return v}
 async function loadTabs(){if(!$('#pg-profile').value){table($('#pg-tablist'),['Start a profile on the Overview tab first'],[]);return}
  const r=await api('/api/run',{profile:$('#pg-profile').value,req:{cmd:'tabs'}});if(r.error){table($('#pg-tablist'),['Error'],[[r.error]]);return}
@@ -193,5 +206,17 @@ $('#pg-tabs').onclick=loadTabs;$('#pg-profile').onchange=()=>{profile=$('#pg-pro
 $('#pg-run').onclick=async()=>{await runCmd($('#pg-cmd').value,split($('#pg-args').value));loadTabs()};
 $('#pg-args').addEventListener('keydown',e=>{if(e.key==='Enter')$('#pg-run').click()});
 document.querySelectorAll('[data-q]').forEach(b=>b.onclick=()=>runCmd(b.dataset.q,[]));
+function showFrame(src){const img=$('#pg-img');img.src=src;img.classList.remove('hide');$('#sc-ph').classList.add('hide')}
+let live=false,liveTimer=null,inflight=false,lastBlob=null,frames=0,t0=0;
+function setLive(on){live=on;$('#sc-dot').classList.toggle('on',on);$('#sc-live-t').textContent=on?'Stop live':'Start live';clearInterval(liveTimer);
+ if(on){frames=0;t0=Date.now();liveTimer=setInterval(frame,1000/parseInt($('#sc-fps').value));frame()}else $('#sc-info').textContent=''}
+async function frame(){if(!live||inflight||tab!=='play'||document.hidden)return;if(!$('#pg-profile').value){setLive(false);return}
+ inflight=true;try{const p=new URLSearchParams({profile:$('#pg-profile').value,tab:$('#pg-tab').value.trim(),q:$('#sc-q').value,w:$('#sc-w').value});
+  const r=await fetch('/api/screen?'+p);if(!r.ok)throw new Error((await r.text()).trim());const b=await r.blob();
+  if(!live)return;const u=URL.createObjectURL(b);showFrame(u);if(lastBlob)URL.revokeObjectURL(lastBlob);lastBlob=u;frames++;
+  const age=parseInt(r.headers.get('X-Frame-Age-Ms')||'0');$('#sc-info').textContent='· live · '+Math.round(b.size/1024)+' KB/frame · '+(age<1500?'changing':'unchanged for '+Math.round(age/1000)+'s')}
+ catch(e){$('#sc-info').textContent='· '+e.message.slice(0,140)}finally{inflight=false}}
+$('#sc-live').onclick=()=>setLive(!live);
+['#sc-fps'].forEach(i=>$(i).onchange=()=>{if(live)setLive(true)});
 let ticks=0;refresh();setInterval(()=>{ticks++;if(tab==='overview'&&(Date.now()<fastUntil||ticks%5===0))refresh()},1000);
 </script></body></html>
