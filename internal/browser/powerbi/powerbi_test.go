@@ -424,3 +424,19 @@ func TestCacheRoundTrip(t *testing.T) {
 		t.Errorf("clear all: %v %v", l, err)
 	}
 }
+
+func TestPickMeasures(t *testing.T) {
+	all := []PBIMeasure{{Table: "Sales", Name: "Total"}, {Table: "Sales", Name: "Total YTD"}, {Table: "Sales Plan", Name: "Total"}}
+	if got := pickMeasures(all, "", "total"); len(got) != 2 { // exact name wins over "contains"
+		t.Errorf("exact name: %v", got)
+	}
+	if got := pickMeasures(all, "sales", ""); len(got) != 2 || got[0].Table != "Sales" { // exact table wins
+		t.Errorf("exact table: %v", got)
+	}
+	if got := pickMeasures(all, "plan", "ytd"); len(got) != 0 {
+		t.Errorf("no match: %v", got)
+	}
+	if got := pickMeasures(all, "", ""); len(got) != 3 {
+		t.Errorf("no filter: %v", got)
+	}
+}

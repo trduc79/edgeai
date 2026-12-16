@@ -150,6 +150,14 @@ Power BI on the web (app.powerbi.com; reads, and changes slicers: view state onl
                               stays. EDGEAI_SHARED_WINDOW=1 turns the window isolation off
   powerbi cache [clear <all|id|text>]
                               list what is cached (when read, what), or remove entries
+  powerbi measures [table]    every measure of the semantic model, grouped by table (a table name or part of
+                              one limits it; --table X does the same). --dax (-A) adds each measure's DAX
+                              expression, read by selecting the measure in the model's Model view (formula
+                              bar). Names come from the model read (cached); DAX is cached per model id
+                              too, --refresh reads again. Every measure has a home table in Power BI; the
+                              output also names the tables that hold only measures. --json
+  powerbi measure <name> [--table X]
+                              the DAX of the measure(s) with that name (exact match first, else contains)
   powerbi model               the semantic model behind the report: tables with their columns, measures
                               and hierarchies, and the relationships (which column of which table links
                               to which, cardinality, filter direction, active). It clicks "View semantic
@@ -195,7 +203,7 @@ Short forms (-t 3 is --tab 3; a value goes in the next argument, or -t=3; -h is 
   Mail       -f --folder  -u --unread  -m --mailbox  -R --parent  -o --to  -B --to-mailbox
              -a --all  -y --yes
   Browser    -p --profile  -T --new-tab
-  Power BI   -r --report  -l --login-email  -i --index  -X --text  -Z --refresh
+  Power BI   -r --report  -l --login-email  -i --index  -X --text  -Z --refresh  -A --dax  -Q --table
 
 How Edge must be running (pick one):
   ATTACH: in your normal Edge open edge://inspect/#remote-debugging and tick
@@ -243,6 +251,8 @@ func main() {
 	thread := fs.String("thread", "", "")
 	profile := fs.String("profile", os.Getenv("EDGE_PROFILE"), "")
 	jobs := fs.Int("jobs", 0, "")
+	dax := fs.Bool("dax", false, "")
+	tableOnly := fs.String("table", "", "")
 	jobQueue := fs.Duration("job-queue-timeout", 0, "")
 	newTab := fs.Bool("new-tab", false, "")
 	folder := fs.String("folder", "", "")
@@ -263,7 +273,7 @@ func main() {
 	// Allow flags anywhere: split argv into flags and positionals.
 	var flagArgs, pos []string
 	boolFlags := map[string]bool{"allow-eval": true, "submit": true, "append": true, "full": true, "force": true,
-		"main": true, "no-session": true, "foreground": true, "version": true, "help": true, "h": true, "json": true, "new-tab": true, "unread": true, "yes": true, "all": true, "refresh": true}
+		"main": true, "no-session": true, "foreground": true, "version": true, "help": true, "h": true, "json": true, "new-tab": true, "unread": true, "yes": true, "all": true, "refresh": true, "dax": true}
 	// Short forms (-t 3 is --tab 3): aliases of the same value, so every flag type works.
 	for long, short := range shortFlags {
 		if f := fs.Lookup(long); f != nil {
@@ -402,7 +412,7 @@ func main() {
 	req := cmds.Request{Cmd: cmd, Args: rest, Tab: *tab, Force: *force, Submit: *submit, Append: *appendText,
 		Full: *full, Main: *mainOnly, Selector: *selector, Max: *maxChars, Limit: *limit, Chars: *chars, OnDialog: *onDialog,
 		Account: *account, Since: *since, Pages: *pages, Kind: *kind, Chats: *nChats, JSON: *asJSON, Thread: *thread,
-		Profile: *profile, NewTab: *newTab, Folder: *folder, Unread: *unread, Report: *report, Email: *loginEmail, Index: pointIndex, Text: *pointText, To: *moveTo, ToMailbox: *toMailbox, Yes: *yes, All: *all, Refresh: *refresh, Parent: *parent, Mailbox: *mailbox}
+		Profile: *profile, NewTab: *newTab, Folder: *folder, Unread: *unread, Report: *report, Email: *loginEmail, Index: pointIndex, Text: *pointText, To: *moveTo, ToMailbox: *toMailbox, Yes: *yes, All: *all, Refresh: *refresh, Dax: *dax, Table: *tableOnly, Parent: *parent, Mailbox: *mailbox}
 	switch cmd {
 	case "eval":
 		if *file != "" {
@@ -558,7 +568,7 @@ var shortFlags = map[string]string{
 	"account": "W", "since": "S", "pages": "G", "kind": "k", "chats": "n", "thread": "H",
 	"profile": "p", "new-tab": "T", "folder": "f", "unread": "u", "to": "o", "to-mailbox": "B",
 	"yes": "y", "all": "a", "parent": "R", "mailbox": "m", "report": "r", "login-email": "l",
-	"index": "i", "text": "X", "refresh": "Z",
+	"index": "i", "text": "X", "refresh": "Z", "dax": "A", "table": "Q",
 }
 
 func isNumber(s string) bool {

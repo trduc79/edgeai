@@ -381,6 +381,25 @@ func tools(run cmds.Runner, allowEval bool) []tool {
 			"SLOW: runs as a background job. If it is not finished in about 50 seconds you get NOT FINISHED YET and a job id: call powerbi_job with it until the result comes (do not restart it, do not give up). A model read before is cached and returns at once.",
 			schema(map[string]any{"refresh": desc(pBool, "Read the model again instead of using the cache (keyed by model id, and by report id)"), "json": desc(pBool, "Structured JSON instead of text"), "tab": pTab}),
 			pbi("model", func(a args, r *cmds.Request) { r.JSON = a.boolean("json"); r.Refresh = a.boolean("refresh") })},
+		tool{"powerbi_measures", "Power BI on the web: list the measures of the semantic model behind the open report, grouped by table (all of them, or only the tables whose name matches `table`). " +
+			"With dax = true each measure comes with its DAX expression (read by selecting the measure in the model's Model view, read-only; nothing is changed). " +
+			"Every measure lives in a home table in Power BI, so none is outside a table; the result also names the tables that hold only measures. " +
+			"Names come from the model read (powerbi_model; cached), DAX is cached per model too, so a repeat is instant; refresh reads again. " +
+			"SLOW when not cached (model read 1-2 minutes, DAX about a second per measure): runs as a background job. If it is not finished in about 50 seconds you get NOT FINISHED YET and a job id: call powerbi_job with it until the result comes (do not restart it, do not give up).",
+			schema(map[string]any{"table": desc(pStr, "Only measures of the table with this name (exact, else contains)"), "dax": desc(pBool, "Include each measure's DAX expression"), "refresh": desc(pBool, "Read again instead of using the cache"),
+				"json": desc(pBool, "Structured JSON instead of text"), "tab": pTab}),
+			pbi("measures", func(a args, r *cmds.Request) {
+				r.Table, r.Dax, r.Refresh, r.JSON = a.str("table"), a.boolean("dax"), a.boolean("refresh"), a.boolean("json")
+			})},
+		tool{"powerbi_measure", "Power BI on the web: read the DAX of one measure of the semantic model (found by name, exact match first, else contains; add `table` when several tables have the same name). " +
+			"Works like powerbi_measures with dax, for just those measures: it selects the measure in the model's Model view and reads the formula bar. Read-only. " +
+			"SLOW when the model is not cached yet: runs as a background job; on NOT FINISHED YET call powerbi_job with the job id until the result comes.",
+			schema(map[string]any{"name": desc(pStr, "Measure name"), "table": desc(pStr, "Its home table, to tell same-named measures apart"), "refresh": desc(pBool, "Read again instead of using the cache"),
+				"json": desc(pBool, "Structured JSON instead of text"), "tab": pTab}, "name"),
+			pbi("measure", func(a args, r *cmds.Request) {
+				r.Args = append(r.Args, a.str("name"))
+				r.Table, r.Refresh, r.JSON = a.str("table"), a.boolean("refresh"), a.boolean("json")
+			})},
 		tool{"powerbi_cache", "Power BI on the web: list what powerbi_model and powerbi_fields have cached (semantic models by model id, report field mappings by report id, with when they were read), or clear entries. " +
 			"A cached model or field mapping is returned at once, with no browser steps; pass refresh to read again.",
 			schema(map[string]any{"clear": desc(pStr, "Omit to list. \"all\", or a model or report id, or part of a file name, to remove those entries")}),
@@ -480,7 +499,7 @@ func Serve(run cmds.Runner, in io.Reader, out io.Writer, allowEval bool) error {
 		}
 		return tool{Name: name, run: func(args) (any, error) { return nil, errors.New("unknown tool " + name) }}
 	}
-	ts = append(ts, tool{Name: "powerbi_job", Description: "Power BI on the web: collect the result of a slow read that did not finish in time (powerbi_model, powerbi_fields). " +
+	ts = append(ts, tool{Name: "powerbi_job", Description: "Power BI on the web: collect the result of a slow read that did not finish in time (powerbi_model, powerbi_fields, powerbi_measures, powerbi_measure). " +
 		"Those return \"NOT FINISHED YET\" with a job id after about 50 seconds; call this with that id, again and again, until the result comes back (each call waits up to 50 seconds). " +
 		"Omit id for the latest job. Nothing is started or changed by this call.",
 		InputSchema: schema(map[string]any{"id": desc(pStr, "Job id from the NOT FINISHED YET message, e.g. j1; omit for the latest")})})
@@ -616,7 +635,7 @@ var Version = "dev"
 func Log(format string, a ...any) { fmt.Fprintf(os.Stderr, format+"\n", a...) }
 
 // longTools are the tools that run as background jobs (see jobs.go).
-var longTools = map[string]bool{"powerbi_model": true, "powerbi_fields": true}
+var longTools = map[string]bool{"powerbi_model": true, "powerbi_fields": true, "powerbi_measures": true, "powerbi_measure": true}
 
 // runLong starts (or, for powerbi_job, finds) a job and waits for it for one
 // jobWait; past that it answers "not finished yet, call powerbi_job".

@@ -52,6 +52,8 @@ type Request struct {
 	Mailbox   string `json:"mailbox,omitempty"`   // mail: mailbox (email) whose folder section to open; default the first below Favorites
 	Parent    string `json:"parent,omitempty"`    // mail mkfolder: parent folder (empty = top level)
 	All       bool   `json:"all,omitempty"`       // mail folders: expand collapsed folders first
+	Dax       bool   `json:"dax,omitempty"`       // powerbi measures: include each measure's DAX
+	Table     string `json:"table,omitempty"`     // powerbi measure(s): only this table
 	Refresh   bool   `json:"refresh,omitempty"`   // powerbi model/fields: read again instead of using the cache
 	To        string `json:"to,omitempty"`        // mail move: destination folder
 	ToMailbox string `json:"toMailbox,omitempty"` // mail move: destination mailbox (when the folder name is in several)
@@ -398,6 +400,24 @@ func runPowerBI(b *browser.Browser, r Request) (any, error) {
 			return m, err
 		}
 		return m.Transcript(), nil
+	case "measures", "measure": // measures [table] [--dax] | measure <name> [--table X]: the model's measures and their DAX
+		table, name := "", ""
+		if sub == "measure" {
+			if strings.TrimSpace(rest) == "" {
+				return nil, errors.New("powerbi measure: usage `powerbi measure <name> [--table <table>]` (list the names with `powerbi measures`)")
+			}
+			name, table = rest, r.Table
+		} else {
+			table, name = rest, ""
+			if r.Table != "" {
+				table = r.Table
+			}
+		}
+		m, err := pc.PowerBIMeasures(o, table, name, sub == "measure" || r.Dax)
+		if err != nil || r.JSON {
+			return m, err
+		}
+		return m.Transcript(), nil
 	case "fields":
 		f, err := pc.PowerBIFields(o, rest)
 		if err != nil || r.JSON {
@@ -442,5 +462,5 @@ func runPowerBI(b *browser.Browser, r Request) (any, error) {
 		}
 		return s.Transcript(), nil
 	}
-	return nil, fmt.Errorf("powerbi: unknown subcommand %q (status, bookmarks, open, pages, read, fields, model, cache, slicers, slicer, drill)", sub)
+	return nil, fmt.Errorf("powerbi: unknown subcommand %q (status, bookmarks, open, pages, read, fields, model, measures, measure, cache, slicers, slicer, drill)", sub)
 }

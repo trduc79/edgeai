@@ -632,5 +632,63 @@ const pbiModelLib = `(() => {
     return p.innerText.split('\n').map(clean).filter(Boolean);
   }
 
-  return { ready, listTables, readTable, rels, relReveal, relProps };
+  // ---- measures: select each one in the Data pane; the formula bar shows its DAX --------------
+  // The formula bar is a Monaco editor (read-only in Viewing mode): its text model holds the whole
+  // expression, line breaks included, even when the bar shows only the first line.
+  async function daxOf(el, name) {
+    const w = frame().contentWindow;
+    const val = () => {
+      try {
+        const m = w.monaco.editor.getModels().find(m => { const v = m.getValue(); return v.startsWith(name) && /^\s*=/.test(v.slice(name.length)); });
+        return m ? m.getValue() : null;
+      } catch (e) { return null; }
+    };
+    const pn = el.querySelector('pbi-tree-node');
+    if (!pn) return null;
+    pn.click();
+    for (let i = 0; i < 40; i++) {
+      await sleep(100);
+      const v = val();
+      if (v !== null) return v.slice(name.length).replace(/^\s*=\s*/, '').replace(/\s+$/, '');
+    }
+    return null;
+  }
+
+  // The DAX of the given measures (ids measure_<name>) of one table (id table_<name>).
+  async function readDax(id, wanted) {
+    const vp = viewport(), want = new Set(wanted), got = {};
+    const find = () => nodeEls().find(n => info(n).id === id);
+    let t = find();
+    if (!t && vp) {
+      vp.scrollTop = 0; await sleep(120);
+      for (let i = 0; i < 300 && !t; i++) {
+        const before = vp.scrollTop;
+        vp.scrollTop += Math.max(80, vp.clientHeight - 40); await sleep(100);
+        t = find();
+        if (vp.scrollTop === before) break;
+      }
+    }
+    if (!t) return { ok: false, dax: got };
+    t.scrollIntoView({ block: 'start' }); await sleep(100);
+    t = find() || t;
+    if (info(t).expanded !== 'true') { toggle(t); await sleep(450); }
+    for (let i = 0; i < 200 && Object.keys(got).length < want.size; i++) {
+      const els = nodeEls(), idx = els.findIndex(n => info(n).id === id);
+      let done = false;
+      for (let j = idx >= 0 ? idx + 1 : 0; j < els.length; j++) {
+        const o = info(els[j]);
+        if (o.level === 1) { done = true; break; }
+        if (want.has(o.id) && !(o.id in got)) { const v = await daxOf(els[j], o.id.slice('measure_'.length)); if (v !== null) got[o.id] = v; else got[o.id] = null; }
+      }
+      if (done || !vp || Object.keys(got).length >= want.size) break;
+      const before = vp.scrollTop;
+      vp.scrollTop += Math.max(80, vp.clientHeight - 60); await sleep(120);
+      if (vp.scrollTop === before) break;
+    }
+    const t2 = find();
+    if (t2 && info(t2).expanded === 'true') { toggle(t2); await sleep(150); }
+    return { ok: true, dax: got };
+  }
+
+  return { ready, listTables, readTable, readDax, rels, relReveal, relProps };
 })()`
