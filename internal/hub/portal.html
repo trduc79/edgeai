@@ -28,6 +28,7 @@ img.shot{max-width:100%;border:1px solid var(--line);border-radius:6px;margin-to
 @media (prefers-color-scheme:dark){.js{color:#7ee2a8}.jn_{color:#ffb86b}.jb{color:#c8a2ff}}
 mark{background:#ffe066;color:#000;border-radius:2px;padding:0 1px}mark.cur{background:#ff9f43;outline:1px solid #c05600}
 .more{color:var(--acc);cursor:pointer}
+#cache-wrap{max-height:166px;overflow:auto;border:1px solid var(--line);border-radius:6px}#cache-wrap table th{position:sticky;top:0;background:var(--card);z-index:1}
 tr.sel td{background:color-mix(in srgb,var(--acc) 10%,transparent)}
 </style></head><body>
 <header><h1>edgeai portal</h1>
@@ -42,8 +43,9 @@ tr.sel td{background:color-mix(in srgb,var(--acc) 10%,transparent)}
 </section>
 <section id="t-cache" class="hide">
  <div class="card"><h2>Power BI cache</h2>
-  <div class="row"><span class="mut" id="cachedir"></span><button class="b" id="cache-reload">Reload list</button><button class="b d" id="cache-all">Purge all</button></div>
-  <table id="cache"></table></div>
+  <div class="row"><input id="cache-q" size="34" placeholder="Search caches (kind, name, key)..."><span class="mut" id="cache-count"></span><span style="flex:1"></span><button class="b" id="cache-reload">Reload list</button><button class="b d" id="cache-all">Purge all</button></div>
+  <div class="mut" id="cachedir" style="margin-bottom:8px"></div>
+  <div id="cache-wrap"><table id="cache"></table></div></div>
  <div class="card hide" id="cache-view"><h2 id="cache-title">Entry</h2><div class="row"><button class="b d" id="cache-purge">Purge this entry</button><button class="b" id="cache-close">Close</button></div><div class="row"><input id="js-q" size="30" placeholder="Search keys and values..."><button class="b" id="js-prev" title="Previous (Shift+Enter)">&#8593;</button><button class="b" id="js-next" title="Next (Enter)">&#8595;</button><span class="mut" id="js-count"></span>
    <span style="flex:1"></span><button class="b" id="js-expand">Expand all</button><button class="b" id="js-collapse">Collapse all</button><button class="b" id="js-copy">Copy JSON</button></div>
   <div id="tree"></div></div>
@@ -83,8 +85,13 @@ async function refresh(){try{info=await api('/api/info')}catch(e){$('#stamp').te
 async function openProfile(p){$('#openres').textContent='Opening '+p.name+'… (an attach shows Edge\'s Allow prompt)';const r=await api('/api/profile/open',{spec:{name:p.name,mode:p.mode}});$('#openres').textContent=r.error?r.error:'Opened '+p.name;refresh()}
 
 let cacheSel='';
-async function loadCache(){const c=await api('/api/cache');$('#cachedir').textContent=c.dir;
- table($('#cache'),['Kind','Name','Key','Saved','Size',''],(c.entries||[]).map(e=>el('tr',{class:e.file===cacheSel?'sel':''},[e.kind,e.name||'',e.key,e.savedAt,(e.bytes/1024).toFixed(1)+' KB'].map(x=>el('td',{},x)),el('td',{},el('button',{class:'b',onclick:()=>readCache(e)},'Read'),' ',el('button',{class:'b d',onclick:()=>purge(e.file)},'Purge')))))}
+let cacheEntries=[];
+async function loadCache(){const c=await api('/api/cache');$('#cachedir').textContent=c.dir;cacheEntries=c.entries||[];renderCacheList()}
+function renderCacheList(){const q=$('#cache-q').value.trim().toLowerCase();
+ const list=cacheEntries.filter(e=>!q||[e.kind,e.name,e.key,e.file].join(' ').toLowerCase().includes(q)).sort((a,b)=>(b.savedAt||'').localeCompare(a.savedAt||'')||(a.name||a.key).localeCompare(b.name||b.key));
+ $('#cache-count').textContent=list.length===cacheEntries.length?cacheEntries.length+' entries (newest first)':list.length+' of '+cacheEntries.length;
+ table($('#cache'),['Kind','Name','Key','Saved','Size',''],list.map(e=>el('tr',{class:e.file===cacheSel?'sel':''},[e.kind,e.name||'',e.key,e.savedAt,(e.bytes/1024).toFixed(1)+' KB'].map(x=>el('td',{},x)),el('td',{},el('button',{class:'b',onclick:()=>readCache(e)},'Read'),' ',el('button',{class:'b d',onclick:()=>purge(e.file)},'Purge')))))}
+$('#cache-q').addEventListener('input',renderCacheList);
 const SEP='␟';let treeData=null,openSet=new Set(),allOpen=false,defDepth=2,query='',curHit=-1;
 const typeOf=v=>v===null?'null':Array.isArray(v)?'array':typeof v;
 function hl(text){const f=document.createDocumentFragment();if(!query){f.append(text);return f}const lt=text.toLowerCase();let i=0,j;while((j=lt.indexOf(query,i))>=0){f.append(text.slice(i,j));f.append(el('mark',{},text.slice(j,j+query.length)));i=j+query.length}f.append(text.slice(i));return f}
