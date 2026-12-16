@@ -234,8 +234,9 @@ func tools(run cmds.Runner, allowEval bool) []tool {
 	ts = append(ts,
 		tool{"mail_folders", "Outlook on the web: list the folder pane (index, name, path, item and unread counts). " +
 			"Works on outlook.cloud.microsoft/mail (work) or outlook.live.com/mail (personal) open in a tab. Read-only.",
-			schema(map[string]any{"filter": desc(pStr, "Only folders whose path contains this"), "account": pMailAccount, "tab": pTab}),
+			schema(map[string]any{"filter": desc(pStr, "Only folders whose path contains this"), "all": desc(pBool, "Expand collapsed mailboxes and folders first so every folder is listed (they are collapsed again afterwards)"), "account": pMailAccount, "tab": pTab}),
 			mail("folders", func(a args, r *cmds.Request) {
+				r.All = a.boolean("all")
 				if v := a.str("filter"); v != "" {
 					r.Args = append(r.Args, v)
 				}
@@ -262,6 +263,17 @@ func tools(run cmds.Runner, allowEval bool) []tool {
 				return m
 			}(), "query"),
 			mail("search", func(a args, r *cmds.Request) { r.Args = append(r.Args, a.str("query")) })},
+		tool{"mail_move", "Outlook on the web: move ONE message to a folder of this or another mailbox in the folder pane. This changes the user's mailbox: " +
+			"call it first WITHOUT confirm (preview: shows the message and destination, moves nothing), show that to the user, and only call again with confirm=true after they agree.",
+			schema(map[string]any{"message": desc(pStr, "Index or id from mail_list, or words from the sender or subject"),
+				"to":        desc(pStr, `Destination folder: index from mail_folders, a name, or "Parent/Child"`),
+				"toMailbox": desc(pStr, "Destination mailbox (words from its name in mail_folders) when the folder name exists in several"),
+				"folder":    pFolder, "confirm": desc(pBool, "true = really move. Omit or false = preview only"),
+				"account": pMailAccount, "tab": pTab}, "message", "to"),
+			mail("move", func(a args, r *cmds.Request) {
+				r.Args = append(r.Args, a.str("message"))
+				r.To, r.ToMailbox, r.Yes = a.str("to"), a.str("toMailbox"), a.boolean("confirm")
+			})},
 	)
 	pProfile := desc(pStr, `Edge profile folder, e.g. "Default" or "Profile 1". Omit for the last-used profile (or EDGE_PROFILE).`)
 	ts = append(ts,
@@ -400,7 +412,7 @@ func Serve(run cmds.Runner, in io.Reader, out io.Writer, allowEval bool) error {
 					"Ask the user before submitting forms, purchases, messages or anything irreversible. " +
 					"To find or open a saved site use edge_bookmarks / edge_open_bookmark. " +
 					"For bookmarked Power BI reports use powerbi_bookmarks, powerbi_open, powerbi_pages and powerbi_read; they only read and never change slicers or filters. " +
-					"For Outlook mail (outlook.cloud.microsoft/mail) use mail_folders, mail_list, mail_search and mail_read; they never send or change mail. " +
+					"For Outlook mail (outlook.cloud.microsoft/mail) use mail_folders, mail_list, mail_search and mail_read; they never send or change mail. mail_move moves a message: preview first, and move only after the user agrees. " +
 					"For Microsoft Teams use the teams_* tools (chats, read, search, find): they parse chats and messages directly.",
 			}, nil)
 		case "ping":

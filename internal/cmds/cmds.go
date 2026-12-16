@@ -44,11 +44,15 @@ type Request struct {
 	NewTab  bool   `json:"newTab,omitempty"`  // bookmarks open: in a new tab
 
 	// mail
-	Folder string `json:"folder,omitempty"` // mail: folder to open first (index, id, name, Parent/Child)
-	Unread bool   `json:"unread,omitempty"` // mail list/search: only unread messages
+	Folder    string `json:"folder,omitempty"`    // mail: folder to open first (index, id, name, Parent/Child)
+	Unread    bool   `json:"unread,omitempty"`    // mail list/search: only unread messages
+	All       bool   `json:"all,omitempty"`       // mail folders: expand collapsed folders first
+	To        string `json:"to,omitempty"`        // mail move: destination folder
+	ToMailbox string `json:"toMailbox,omitempty"` // mail move: destination mailbox (when the folder name is in several)
+	Yes       bool   `json:"yes,omitempty"`       // mail move: really move; without it only a preview
 
 	// powerbi
-	Report string `json:"report,omitempty"` // powerbi read: open this report of the app first (index or name)
+	Report string `json:"report,omitempty"`     // powerbi read: open this report of the app first (index or name)
 	Email  string `json:"loginEmail,omitempty"` // powerbi: account to pick on the Microsoft account picker
 }
 
@@ -245,7 +249,7 @@ func runTeams(b *browser.Browser, r Request) (any, error) {
 	return nil, fmt.Errorf("teams: unknown subcommand %q (status, open, chats, read, search, find)", sub)
 }
 
-// runMail handles `mail <sub> [args]` (Outlook on the web helpers, read-only).
+// runMail handles `mail <sub> [args]` (Outlook on the web helpers; only `move` changes anything, and only with Yes).
 func runMail(b *browser.Browser, r Request) (any, error) {
 	since, err := browser.ParseSince(r.Since)
 	if err != nil {
@@ -256,7 +260,7 @@ func runMail(b *browser.Browser, r Request) (any, error) {
 	default:
 		return nil, errors.New("--account must be work or personal")
 	}
-	o := browser.MailOpts{Tab: r.Tab, Account: r.Account, Limit: r.Limit, Since: since, Folder: r.Folder, Unread: r.Unread, Email: b.LoginEmail(r.Email, r.Profile)}
+	o := browser.MailOpts{Tab: r.Tab, Account: r.Account, Limit: r.Limit, Since: since, Folder: r.Folder, Unread: r.Unread, All: r.All, Email: b.LoginEmail(r.Email, r.Profile)}
 	sub, rest := arg(r, 0), ""
 	if len(r.Args) > 1 {
 		rest = strings.Join(r.Args[1:], " ")
@@ -281,8 +285,10 @@ func runMail(b *browser.Browser, r Request) (any, error) {
 		return th.Transcript(), nil
 	case "search":
 		return b.MailSearch(o, rest)
+	case "move":
+		return b.MailMove(o, rest, browser.MailMoveOpts{To: r.To, Mailbox: r.ToMailbox, Confirm: r.Yes})
 	}
-	return nil, fmt.Errorf("mail: unknown subcommand %q (status, open, folders, list, read, search)", sub)
+	return nil, fmt.Errorf("mail: unknown subcommand %q (status, open, folders, list, read, search, move)", sub)
 }
 
 // runPowerBI handles `powerbi <sub> [args]` (Power BI on the web helpers, read-only).

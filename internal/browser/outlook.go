@@ -141,6 +141,7 @@ type MailOpts struct {
 	Since   time.Time
 	Folder  string // folder to open first: index, id, name or Parent/Child
 	Unread  bool   // list/search: only unread messages
+	All     bool   // folders: expand collapsed mailboxes and folders first
 	Email   string // work account to pick on Microsoft's "Pick an account" screen (EDGE_LOGIN_EMAIL)
 }
 
@@ -253,6 +254,20 @@ func (b *Browser) MailFolders(o MailOpts, filter string) (map[string]any, error)
 	if err != nil {
 		return nil, err
 	}
+	var ex struct {
+		Expanded, Stuck []string
+	}
+	if o.All {
+		// Expand what is collapsed, read, and put the pane back as it was.
+		if err := b.mailCall(sid, "expandAll()", &ex); err != nil {
+			return nil, err
+		}
+		defer func() {
+			if len(ex.Expanded) > 0 {
+				_ = b.mailCall(sid, "collapse("+jsArg(ex.Expanded)+")", nil)
+			}
+		}()
+	}
 	var fs []MailFolder
 	if err := b.mailCall(sid, "folders()", &fs); err != nil {
 		return nil, err
@@ -270,8 +285,16 @@ func (b *Browser) MailFolders(o MailOpts, filter string) (map[string]any, error)
 	if fs == nil {
 		fs = []MailFolder{}
 	}
-	return map[string]any{"account": MailFlavor(st.URL), "folders": fs,
-		"next": "list one with `mail list <index|name>`; folders that are collapsed in Outlook's pane are not listed"}, nil
+	out := map[string]any{"account": MailFlavor(st.URL), "folders": fs,
+		"next": "list one with `mail list <index|name>`; folders that are collapsed in Outlook's pane are not listed (use --all to expand them)"}
+	if o.All {
+		out["next"] = "list one with `mail list <index|name>`"
+		out["expanded"] = len(ex.Expanded)
+		if len(ex.Stuck) > 0 {
+			out["note"] = fmt.Sprintf("%d item(s) stayed collapsed after the click, usually folders without subfolders; if one has subfolders they are not listed: %s", len(ex.Stuck), strings.Join(ex.Stuck, ", "))
+		}
+	}
+	return out, nil
 }
 
 // mailSettle waits until the message list stops changing.
@@ -625,5 +648,104 @@ func (b *Browser) MailSearch(o MailOpts, query string) (map[string]any, error) {
 	} else if note != "" {
 		out["note"] = note
 	}
+	return out, nil
+}
+
+// MailMoveOpts says where a message goes.
+type MailMoveOpts struct {
+	To      string // destination folder: index, id, name or Parent/Child (as in `mail folders`)
+	Mailbox string // destination mailbox, when the folder name exists in several (words from its name)
+	Confirm bool   // false = preview only; nothing is moved
+}
+
+// MailMove moves one message (spec as for `mail read`, from o.Folder or the open
+// folder) to a folder of this or another mailbox listed in the folder pane. It is
+// the only mail command that changes anything, so without m.Confirm it only
+// resolves the message and the destination and reports what it would do.
+func (b *Browser) MailMove(o MailOpts, spec string, m MailMoveOpts) (map[string]any, error) {
+	if strings.TrimSpace(spec) == "" {
+		return nil, errors.New("mail move: say which message (index or id from `mail list`, or words from the sender or subject)")
+	}
+	if strings.TrimSpace(m.To) == "" {
+		return nil, errors.New("mail move: give the destination folder with --to (index, name or Parent/Child from `mail folders`; --to-mailbox picks the mailbox)")
+	}
+	sid, _, st, err := b.mailTab(o)
+	if err != nil {
+		return nil, err
+	}
+	folder, err := b.mailPrepare(sid, o, st)
+	if err != nil {
+		return nil, err
+	}
+	// Destination first: a wrong one must fail before anything is touched.
+	darg := map[string]any{"text": m.To}
+	if n, e := strconv.Atoi(m.To); e == nil && n >= 0 && len(m.To) <= 3 {
+		darg = map[string]any{"index": n}
+	}
+	if m.Mailbox != "" {
+		darg["mailbox"] = m.Mailbox
+	}
+	var d struct {
+		OK         bool
+		Folder     MailFolder
+		Error      string
+		Candidates []string
+	}
+	if err := b.mailCall(sid, "resolveFolder("+jsArg(darg)+")", &d); err != nil {
+		return nil, err
+	}
+	if !d.OK {
+		msg := fmt.Sprintf("destination %q: %s", m.To, d.Error)
+		if len(d.Candidates) > 0 {
+			msg += ". Candidates:\n  " + strings.Join(d.Candidates, "\n  ")
+		}
+		return nil, errors.New(msg)
+	}
+	if d.Folder.Selected {
+		return nil, fmt.Errorf("the destination %q is the folder that is already open; pick another one", d.Folder.Path)
+	}
+	id, warns, err := b.mailResolve(sid, spec, o)
+	if err != nil {
+		return nil, err
+	}
+	if id == "" {
+		return nil, errors.New("mail move: no message given")
+	}
+	var r struct {
+		OK    bool
+		Row   MailRow
+		Error string
+	}
+	if err := b.mailCall(sid, "describeRow("+jsArg(id)+")", &r); err != nil {
+		return nil, err
+	}
+	if !r.OK {
+		return nil, errors.New(r.Error)
+	}
+	dest := d.Folder.Path
+	if d.Folder.Account != "" {
+		dest = d.Folder.Account + ": " + dest
+	}
+	out := map[string]any{"account": MailFlavor(st.URL), "from": folder, "to": dest, "id": id,
+		"message": map[string]any{"from": r.Row.From, "subject": r.Row.Subject, "time": r.Row.Time}}
+	if len(warns) > 0 {
+		out["warnings"] = warns
+	}
+	if !m.Confirm {
+		out["moved"], out["dryRun"] = false, true
+		out["next"] = "nothing was moved. Repeat the same command with --yes (MCP: confirm=true) to move this message"
+		return out, nil
+	}
+	var mv struct {
+		OK    bool
+		Error string
+	}
+	if err := b.mailCall(sid, "moveRow("+jsArg(id)+","+jsArg(map[string]any{"name": d.Folder.Name, "account": d.Folder.Account})+")", &mv); err != nil {
+		return nil, err
+	}
+	if !mv.OK {
+		return nil, fmt.Errorf("not moved: %s", mv.Error)
+	}
+	out["moved"] = true
 	return out, nil
 }

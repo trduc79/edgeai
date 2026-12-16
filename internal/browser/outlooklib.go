@@ -3,7 +3,8 @@ package browser
 // mailLib is an in-page helper library for Outlook on the web ("new Outlook":
 // outlook.cloud.microsoft/mail, outlook.office.com/mail, outlook.live.com/mail).
 // It only reads the DOM, except the small navigation helpers (openFolder,
-// openRow, growList, exitSearch), which click or scroll the way a user would.
+// openRow, growList, exitSearch), which click or scroll the way a user would,
+// and moveRow, which moves one message through Outlook's own Move menu.
 //
 // It is an expression: Go evaluates `(mailLib).method(args)`.
 //
@@ -170,6 +171,80 @@ const mailLib = `(() => {
   const paneHead = () => { const m = $('[role=main]'); return m && $('[role=heading][aria-level="3"]', m); };
   const paneDoc = () => { const m = $('[role=main]'); return m && $('[role=document]', m); };
 
+  // Pick a folder from the pane. spec: {index} or {text}, optional {mailbox}.
+  function pickFolder(spec) {
+    let fs = folderItems();
+    if (!fs.length) return { ok: false, error: 'the folder pane is not loaded' };
+    if (spec.mailbox) {
+      const mb = norm(spec.mailbox);
+      fs = fs.filter(f => norm(f.account).includes(mb));
+      if (!fs.length) return { ok: false, error: 'no mailbox in the folder pane matches "' + spec.mailbox + '" (collapsed mailboxes are not listed)' };
+    }
+    const where = f => f.index + ' ' + (f.account ? f.account + ': ' : '') + f.path;
+    let pick = null;
+    if (spec.index !== undefined) pick = fs.find(f => f.index === spec.index);
+    else {
+      const q = norm(spec.text);
+      const tiers = [f => norm(f.id) === q, f => norm(f.name) === q, f => norm(f.path) === q,
+        f => norm(f.name).startsWith(q), f => norm(f.name).includes(q)];
+      for (const test of tiers) {
+        const hit = fs.filter(test);
+        if (hit.length === 1) { pick = hit[0]; break; }
+        if (hit.length > 1) {
+          const own = hit.filter(f => !f.account || f.account === hit[0].account);
+          if (own.length === 1) { pick = own[0]; break; }
+          return { ok: false, error: 'several folders match', candidates: hit.slice(0, 8).map(where) };
+        }
+      }
+    }
+    if (!pick) return { ok: false, error: 'no such folder', candidates: fs.slice(0, 12).map(where) };
+    return { ok: true, pick };
+  }
+
+  // A list row by its data-convid, scrolling the virtualised list to it when needed.
+  async function findRow(id) {
+    const find = () => $$('[role=option][data-convid]').find(o => o.getAttribute('data-convid') === id);
+    let o = find();
+    if (o) return o;
+    const sc = listScroller();
+    if (!sc) return null;
+    sc.scrollTop = 0;
+    await sleep(500);
+    for (let i = 0; i < 120 && !(o = find()); i++) {
+      const before = sc.scrollTop;
+      sc.scrollTop += Math.max(200, sc.clientHeight * 0.7);
+      await sleep(350);
+      if (sc.scrollTop === before) break;
+    }
+    return o || null;
+  }
+
+  const keyed = () => {
+    const t = tree();
+    let stack = [];
+    return t ? $$('[role=treeitem]', t).map(el => {
+      const lvl = +el.getAttribute('aria-level') || 1;
+      const title = el.getAttribute('title') || '';
+      const m = title.match(FOLDER_TITLE);
+      stack = stack.slice(0, lvl - 1);
+      stack[lvl - 1] = m ? m[1] : (title || clean(el.innerText).split('\n')[0]);
+      return { el, key: stack.join('/'), lvl };
+    }) : [];
+  };
+  const flip = async (el, want) => {
+    const is = () => el.getAttribute('aria-expanded');
+    const cands = $$('[data-icon-name*=hevron], [class*=hevron], button, [role=button], svg', el).filter(x => !clean(x.textContent));
+    for (const c of cands.slice(0, 3)) {
+      c.click();
+      for (let i = 0; i < 6 && is() !== want; i++) await sleep(100);
+      if (is() === want) return true;
+    }
+    el.focus();
+    el.dispatchEvent(new KeyboardEvent('keydown', { key: want === 'true' ? 'ArrowRight' : 'ArrowLeft', bubbles: true }));
+    for (let i = 0; i < 6 && is() !== want; i++) await sleep(100);
+    return is() === want;
+  };
+
   return {
     state() {
       const t = tree();
@@ -186,33 +261,119 @@ const mailLib = `(() => {
 
     folders() { return folderItems().map(strip); },
 
-    // spec: {index} or {text}. Match order for text: id, name, path, name prefix, name substring.
-    async openFolder(spec) {
-      const fs = folderItems();
-      if (!fs.length) return { ok: false, error: 'the folder pane is not loaded' };
-      let pick = null;
-      if (spec.index !== undefined) pick = fs[spec.index];
-      else {
-        const q = norm(spec.text);
-        const tiers = [f => norm(f.id) === q, f => norm(f.name) === q, f => norm(f.path) === q,
-          f => norm(f.name).startsWith(q), f => norm(f.name).includes(q)];
-        for (const test of tiers) {
-          const hit = fs.filter(test);
-          if (hit.length === 1) { pick = hit[0]; break; }
-          if (hit.length > 1) {
-            const own = hit.filter(f => !f.account || f.account === hit[0].account);
-            if (own.length === 1) { pick = own[0]; break; }
-            return { ok: false, error: 'several folders match', candidates: hit.slice(0, 8).map(f => f.index + ' ' + f.path) };
-          }
+    // Expand every collapsed mailbox and folder in the pane, deepest levels included
+    // (each round reveals the children, which may be collapsed too). Returns the keys
+    // of what it expanded, so collapse() can put the pane back as the user had it.
+    // It clicks the chevron, never the folder (that would open it).
+    async expandAll() {
+      const done = [], stuck = new Set();
+      for (let round = 0; round < 8; round++) {
+        const todo = keyed().filter(x => x.el.getAttribute('aria-expanded') === 'false' && !stuck.has(x.key));
+        if (!todo.length) break;
+        for (const x of todo) {
+          if (await flip(x.el, 'true')) done.push(x.key); else stuck.add(x.key);
+          await sleep(250);
         }
+        await sleep(400);
       }
-      if (!pick) return { ok: false, error: 'no such folder', candidates: fs.slice(0, 12).map(f => f.index + ' ' + f.path) };
+      return { expanded: done, stuck: [...stuck] };
+    },
+
+    // Collapse again what expandAll opened (deepest first).
+    async collapse(keys) {
+      let n = 0;
+      for (const key of [...keys].reverse()) {
+        const x = keyed().find(y => y.key === key);
+        if (x && x.el.getAttribute('aria-expanded') === 'true' && await flip(x.el, 'false')) n++;
+        await sleep(150);
+      }
+      return { collapsed: n };
+    },
+
+    // spec: {index} or {text}, optional {mailbox}. Match order for text: id, name, path, name prefix, name substring.
+    async openFolder(spec) {
+      const r = pickFolder(spec);
+      if (!r.ok) return r;
+      const pick = r.pick;
       if (!(pick.selected && !searching())) pick.el.click();
       for (let i = 0; i < 40; i++) {
         await sleep(200);
         if (pick.el.getAttribute('aria-selected') === 'true') break;
       }
       return { ok: true, folder: strip(pick) };
+    },
+
+    // Resolve a folder without opening it (the move destination).
+    resolveFolder(spec) {
+      const r = pickFolder(spec);
+      return r.ok ? { ok: true, folder: strip(r.pick) } : r;
+    },
+
+    // A list row by id, without opening it (so nothing is marked as read).
+    async describeRow(id) {
+      const o = await findRow(id);
+      return o ? { ok: true, row: parseRow(o) } : { ok: false, error: 'that message is no longer in the list' };
+    },
+
+    // Move the message with list id to folder dest ({name, account}) through
+    // Outlook's own "Move > Move to a different folder" menu. It never guesses: when
+    // the picker offers several matches it stops and lists them.
+    async moveRow(id, dest) {
+      const o = await findRow(id);
+      if (!o) return { ok: false, error: 'that message is no longer in the list' };
+      const row = parseRow(o);
+      const visible = e => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
+      const label = e => clean(e.getAttribute('aria-label') || e.textContent);
+      const waitFor = async (f, n) => { for (let i = 0; i < (n || 25); i++) { const v = f(); if (v) return v; await sleep(200); } return null; };
+      const item = re => $$('[role=menuitem], [role=menuitemcheckbox], [role=menuitemradio]').find(e => visible(e) && re.test(label(e)));
+      const bail = async error => {
+        for (let i = 0; i < 3; i++) {
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
+          await sleep(150);
+        }
+        return { ok: false, error };
+      };
+      o.scrollIntoView({ block: 'nearest' });
+      const rc = o.getBoundingClientRect();
+      o.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, view: window, button: 2,
+        clientX: rc.left + rc.width / 2, clientY: rc.top + rc.height / 2 }));
+      const mv = await waitFor(() => item(/^move\b/i));
+      if (!mv) return bail('the message context menu has no "Move" item (is Outlook in English?)');
+      mv.click();
+      mv.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      const other = await waitFor(() => item(/different folder|another folder/i));
+      if (!other) return bail('the Move menu has no "Move to a different folder" item');
+      other.click();
+      const box = await waitFor(() => $$('input').find(i => visible(i) && i.id !== 'topSearchInput' && !i.closest('[role=search]')
+        && (i.closest('[role=dialog], [role=listbox], [role=menu], [data-popper-placement]') || /folder|search/i.test((i.placeholder || '') + (i.getAttribute('aria-label') || '')))), 40);
+      if (!box) return bail('the folder picker did not open');
+      box.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(box, dest.name);
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+      await sleep(1200);
+      const root = box.closest('[role=dialog], [role=menu], [data-popper-placement]') || document.body;
+      const cands = () => $$('[role=treeitem], [role=option], [role=menuitem]', root).filter(e => visible(e) && e !== box
+        && norm(label(e)).includes(norm(dest.name)));
+      await waitFor(() => cands().length, 15);
+      let hit = cands();
+      const exact = hit.filter(e => norm(label(e)).startsWith(norm(dest.name)));
+      if (exact.length) hit = exact;
+      if (hit.length > 1 && dest.account) {
+        const mine = hit.filter(e => norm(label(e)).includes(norm(dest.account)));
+        if (mine.length) hit = mine;
+      }
+      if (!hit.length) return bail('the folder picker shows no folder called "' + dest.name + '"');
+      if (hit.length > 1) return bail('the folder picker shows several matches, not moving: ' + hit.slice(0, 6).map(label).join(' | '));
+      hit[0].click();
+      await sleep(400);
+      const ok = root === document.body ? null : $$('button', root).find(b => visible(b) && /^(move|ok|select)$/i.test(label(b)));
+      if (ok) ok.click();
+      // Verified by the result: the row must leave the list.
+      for (let i = 0; i < 30; i++) {
+        await sleep(300);
+        if (!$$('[role=option][data-convid]').some(r => r.getAttribute('data-convid') === id)) return { ok: true, moved: true, subject: row.subject, from: row.from };
+      }
+      return bail('the move was not confirmed: the message is still in the list');
     },
 
     rows() { return $$('[role=option][data-convid]', rowsBox() || document.body).map(parseRow); },
@@ -240,20 +401,7 @@ const mailLib = `(() => {
 
     // Open a message by its list id (data-convid), scrolling the list to it when needed.
     async openRow(id) {
-      const find = () => $$('[role=option][data-convid]').find(o => o.getAttribute('data-convid') === id);
-      let o = find();
-      if (!o) {
-        const sc = listScroller();
-        if (!sc) return { ok: false, error: 'the message list is not shown' };
-        sc.scrollTop = 0;
-        await sleep(500);
-        for (let i = 0; i < 120 && !(o = find()); i++) {
-          const before = sc.scrollTop;
-          sc.scrollTop += Math.max(200, sc.clientHeight * 0.7);
-          await sleep(350);
-          if (sc.scrollTop === before) break;
-        }
-      }
+      const o = await findRow(id);
       if (!o) return { ok: false, error: 'that message is no longer in the list' };
       const row = parseRow(o);
       if (o.getAttribute('aria-selected') !== 'true') o.click();

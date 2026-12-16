@@ -245,6 +245,7 @@ Read mail from Outlook on the web, in a tab that is already signed in. It suppor
 edgeai mail                                   # which Outlook tab is used, signed in, open folder
 edgeai mail open                              # open an Outlook tab (open personal = outlook.live.com); sign in once if asked
 edgeai mail folders                           # folder pane: index, name, path, items, unread
+edgeai mail folders --all                     # expand collapsed mailboxes/folders first, list everything, collapse them again
 edgeai mail list                              # the open folder, newest first (first 25)
 edgeai mail list "Sent Items" --limit 100     # another folder: index, id, name or Parent/Child
 edgeai mail list inbox --unread --since 3d    # only unread, only recent (2025-01-31, 7d, 12h, 2w)
@@ -252,6 +253,8 @@ edgeai mail read 3                            # message 3 of the list, with its 
 edgeai mail read "weekly huddle"              # or words from the sender or subject (the newest match)
 edgeai mail read                              # the message that is open now (--json for structured data)
 edgeai mail search "from:anna invoice" --folder inbox    # Outlook's search box; hasattachments:yes etc. work
+edgeai mail move 3 --folder inbox --to Archive          # PREVIEW only: shows the message and destination, moves nothing
+edgeai mail move 3 --folder inbox --to Archive --yes    # really moves it (--to-mailbox X picks another mailbox of the folder pane)
 ```
 
 **What you get**
@@ -259,9 +262,10 @@ edgeai mail search "from:anna invoice" --folder inbox    # Outlook's search box;
 - **`read`** prints each message of the conversation Outlook shows expanded: from, to, cc, date, attachments (type, name, size) and the text. Safe Links wrappers in links are replaced by the real URL. Older messages that Outlook shows folded are not read; the transcript says how many.
 - **Conversations:** Outlook groups messages into conversations, so a folder can show fewer rows than its item count; the output says so when the list ends early.
 - **Search scope** is one folder: the open one, or `--folder`. This is Outlook's own default; there is no all-folders search yet.
-- **MCP:** `mail_folders`, `mail_list`, `mail_search` and `mail_read` (`message`, `folder`, `json`).
+- **MCP:** `mail_folders`, `mail_list`, `mail_search` and `mail_read` (`message`, `folder`, `json`), and `mail_move` (`message`, `to`, `toMailbox`, `confirm`; without `confirm=true` it only previews).
+- **Move:** `mail move` is the only command that changes mail. It moves one message through Outlook's own Move > Move to a different folder menu, to a folder of the same or another mailbox listed in the folder pane. Without `--yes` it moves nothing and shows what it would do; it stops instead of guessing when the destination is ambiguous, and checks that the message left the list. Untested so far against a live account.
 
-**What it never does.** It reads only. It never sends, replies, moves, deletes, flags or marks mail. It drives the tab the way a user would (click a folder, scroll the list, use the search box) and reads what Outlook renders; it does not read tokens or call the Graph or OWA APIs.
+**What it never does.** Apart from `mail move` (with `--yes`), it reads only. It never sends, replies, deletes, flags or marks mail. It drives the tab the way a user would (click a folder, scroll the list, use the search box) and reads what Outlook renders; it does not read tokens or call the Graph or OWA APIs.
 
 **One side effect you should know about.** Opening an *unread* message in Outlook can mark it as read, depending on your own Outlook setting for that. `read` warns when the message was unread. `list`, `search` and `folders` never open a message, so use them (the `preview` is in the row) when that matters. The tab's view changes too: the open folder, the search box and the selected message.
 
