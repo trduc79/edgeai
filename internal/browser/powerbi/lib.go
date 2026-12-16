@@ -463,6 +463,16 @@ const pbiLib = `(() => {
       hit: (() => { const t = document.elementFromPoint(Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)); return !!t && (e === t || e.contains(t)); })() };
   });
 
+  // A matrix has no data-point shapes: its drill targets are the row headers (2026, Q2, May ...),
+  // whose right-click menu also offers Drill down / Expand / Drill up. The Total row is not one.
+  const rowHeaders = o => $$('[role=rowheader]', o.v).filter(e => e.getBoundingClientRect().width > 0 && !/^total$/i.test(flat(e.innerText)))
+    .map((e, i) => {
+      const r = e.getBoundingClientRect(), x = Math.round(r.x + r.width / 2), y = Math.round(r.y + r.height / 2);
+      const t = document.elementFromPoint(x, y);
+      return { index: i, series: 'row', label: flat(e.innerText), x, y, hit: !!t && (e === t || e.contains(t)) };
+    });
+  const dTargets = o => o.type === 'pivotTable' ? rowHeaders(o) : dPoints(o);
+
   // What the visual shows (to compare before and after) and its header controls. Call it while
   // the pointer is over the visual: the header is not rendered otherwise.
   function dInfo(i) {
@@ -483,11 +493,11 @@ const pbiLib = `(() => {
       }
       if (x && k === 'mode') mode = /turn off|drill mode is on/i.test(x.label) ? 'on' : 'off';
     }
-    const pts = dPoints(o);
+    const pts = dTargets(o);
     return { ok: true, index: o.index, type: o.type, title: o.title, drillable: btns.length > 0, mode, can, at, hit,
       text: clean(o.v.innerText).split('\n').slice(0, 40).join('\n'), points: pts.slice(0, 12).map(p => (p.series ? p.series + ': ' : '') + p.label), pointCount: pts.length };
   }
-  function dData(i) { const o = dGet(i); return o ? dPoints(o) : []; }
+  function dData(i) { const o = dGet(i); return o ? dTargets(o) : []; }
 
   // A popup (context menu, dropdown) puts a transparent backdrop over the whole page; every click
   // would hit it. The context-menu items of a data point (Drill down, Drill up, ...) are listed

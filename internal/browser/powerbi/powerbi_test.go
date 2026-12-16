@@ -180,29 +180,6 @@ func TestPowerBISlicerArgs(t *testing.T) {
 	}
 }
 
-func TestMatchDrillPoint(t *testing.T) {
-	pts := []PBIDrillPoint{{Index: 0, Series: "Blockfort", Label: "568133.52"}, {Index: 1, Series: "OnRamp", Label: "449057.39"}, {Index: 2, Series: "USDT Exchange", Label: "175845.8"}}
-	if p, err := matchDrillPoint(pts, "1"); err != nil || p.Series != "OnRamp" {
-		t.Errorf("index: %v %v", p, err)
-	}
-	if p, err := matchDrillPoint(pts, "usdt exchange"); err != nil || p.Index != 2 {
-		t.Errorf("words: %v %v", p, err)
-	}
-	if _, err := matchDrillPoint(pts, "9"); err == nil {
-		t.Error("missing index should fail")
-	}
-	if _, err := matchDrillPoint(pts, "nothing"); err == nil || !strings.Contains(err.Error(), "no match") || !strings.Contains(err.Error(), "OnRamp") {
-		t.Errorf("no match should list the points, got %v", err)
-	}
-	if _, err := matchDrillPoint(pts, "5"); err == nil {
-		t.Error("an out-of-range index must not fall back to a text match")
-	}
-	dup := append(pts, PBIDrillPoint{Index: 3, Series: "OnRamp", Label: "1.0"})
-	if _, err := matchDrillPoint(dup, "onramp"); err == nil || !strings.Contains(err.Error(), "ambiguous") {
-		t.Errorf("two matches should be ambiguous, got %v", err)
-	}
-}
-
 func TestDrillTranscripts(t *testing.T) {
 	l := &PBIDrillList{Page: "Overview", Visuals: []PBIDrillVisual{
 		{Index: 0, Type: "areaChart"},
@@ -247,5 +224,73 @@ func TestPowerBIDrillArgs(t *testing.T) {
 				t.Errorf("menu label %q for %q is not a drill command", l, action)
 			}
 		}
+	}
+}
+
+func TestSelectDrillPointExplicit(t *testing.T) {
+	pts := []PBIDrillPoint{{Index: 0, Series: "row", Label: "2026"}, {Index: 1, Series: "row", Label: "Q2"}, {Index: 2, Series: "row", Label: "5"}}
+	// --text is text even when it looks like a number; --index is an index even when a label matches.
+	if p, err := selectDrillPoint(pts, PBIOpts{PointText: "5"}, nil); err != nil || p.Index != 2 {
+		t.Errorf("--text 5 should match the label 5, got %v %v", p, err)
+	}
+	if p, err := selectDrillPoint(pts, PBIOpts{PointIndex: "1"}, nil); err != nil || p.Label != "Q2" {
+		t.Errorf("--index 1, got %v %v", p, err)
+	}
+	if p, err := selectDrillPoint(pts, PBIOpts{PointIndex: "5"}, nil); err == nil {
+		t.Errorf("--index 5 does not exist and must not fall back to the label 5, got %v", p)
+	}
+	if _, err := selectDrillPoint(pts, PBIOpts{PointIndex: "x"}, nil); err == nil {
+		t.Error("a non-numeric --index should fail")
+	}
+	if _, err := selectDrillPoint(pts, PBIOpts{PointIndex: "1", PointText: "Q2"}, nil); err == nil {
+		t.Error("--index and --text together should fail")
+	}
+	if p, err := selectDrillPoint(pts, PBIOpts{}, []string{"q2"}); err != nil || p.Index != 1 {
+		t.Errorf("positional words, got %v %v", p, err)
+	}
+	// the explicit form needs no positional argument
+	if _, err := (&Client{}).PowerBIDrill(PBIOpts{PointText: "x"}, "", "down", nil); err == nil || strings.Contains(err.Error(), "give the data point") {
+		t.Errorf("--text alone must satisfy the data point requirement (and fail later on the visual), got %v", err)
+	}
+}
+
+func TestMatchDrillText(t *testing.T) {
+	pts := []PBIDrillPoint{{Index: 0, Series: "Blockfort", Label: "568133.52"}, {Index: 1, Series: "OnRamp", Label: "449057.39"}, {Index: 2, Series: "USDT Exchange", Label: "175845.8"}}
+	if p, err := matchDrillText(pts, "usdt exchange"); err != nil || p.Index != 2 {
+		t.Errorf("words: %v %v", p, err)
+	}
+	if _, err := matchDrillText(pts, "nothing"); err == nil || !strings.Contains(err.Error(), "no match") || !strings.Contains(err.Error(), "OnRamp") {
+		t.Errorf("no match should list the points, got %v", err)
+	}
+	if _, err := matchDrillText(pts, ""); err == nil {
+		t.Error("empty text should not match everything")
+	}
+	dup := append(pts, PBIDrillPoint{Index: 3, Series: "OnRamp", Label: "1.0"})
+	if _, err := matchDrillText(dup, "onramp"); err == nil || !strings.Contains(err.Error(), "ambiguous") {
+		t.Errorf("two matches should be ambiguous, got %v", err)
+	}
+	if p, err := matchDrillIndex(pts, 1); err != nil || p.Series != "OnRamp" {
+		t.Errorf("index: %v %v", p, err)
+	}
+	if _, err := matchDrillIndex(pts, 9); err == nil {
+		t.Error("missing index should fail")
+	}
+}
+
+func TestDrillPointTextIsDefault(t *testing.T) {
+	pts := []PBIDrillPoint{{Index: 0, Series: "row", Label: "2026"}, {Index: 1, Series: "row", Label: "Q2"}, {Index: 2, Series: "row", Label: "5"}}
+	// A bare argument is text, even when it is a number: "1" is not index 1, and "5" is the label 5.
+	if p, err := selectDrillPoint(pts, PBIOpts{}, []string{"2026"}); err != nil || p.Index != 0 {
+		t.Errorf("bare 2026 is the year, got %v %v", p, err)
+	}
+	if p, err := selectDrillPoint(pts, PBIOpts{}, []string{"5"}); err != nil || p.Index != 2 {
+		t.Errorf("bare 5 is the label 5 (not index 5), got %v %v", p, err)
+	}
+	if p, err := selectDrillPoint(pts, PBIOpts{}, []string{"1"}); err == nil {
+		t.Errorf("bare 1 is text and no label contains 1, got %v", p)
+	}
+	// An index has to be asked for.
+	if p, err := selectDrillPoint(pts, PBIOpts{PointIndex: "1"}, nil); err != nil || p.Label != "Q2" {
+		t.Errorf("--index 1, got %v %v", p, err)
 	}
 }

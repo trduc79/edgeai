@@ -11,6 +11,95 @@ AI client (Claude Desktop / VS Code / Cursor)
    edgeai.exe mcp  ──── CDP over WebSocket (127.0.0.1 only) ────►  your Edge
 ```
 
+## What it supports
+
+Everything below works from the CLI (`edgeai <command>`) and, where an MCP tool is named, from an AI client. Details and examples are in the section named in the last column.
+
+| Area | What you can do | CLI commands | MCP tools | Changes anything? | Details |
+|---|---|---|---|---|---|
+| **Browser control** | List, open, close, select tabs; navigate; read a page as text or a numbered snapshot; read elements by CSS selector; click, type, press keys, scroll, wait; answer dialogs; screenshot | `status` `tabs` `select` `open` `close` `goto` `back` `snapshot` `text` `query` `click` `type` `press` `scroll` `wait` `dialog` `screenshot` | `edge_status` `edge_tabs` `edge_select_tab` `edge_new_tab` `edge_close_tab` `edge_navigate` `edge_back` `edge_snapshot` `edge_text` `edge_query` `edge_click` `edge_type` `edge_press` `edge_scroll` `edge_wait_for` `edge_dialog` `edge_screenshot` | Yes: clicks and typing act as you. A pop-up over the target refuses the click unless forced | *Feedback after every action*, *Use from the command line* |
+| **Run JavaScript** | Evaluate an expression or statements in the page | `eval` | `edge_evaluate` (opt-in) | Can do anything the page can | *Gathering information quickly* |
+| **Bookmarks** | List the profile's favorites (works with Edge closed); open one | `bookmarks` `bookmarks open` | `edge_bookmarks` `edge_open_bookmark` | Opening only navigates | *Bookmarks* |
+| **Microsoft Teams** (personal and work) | Open Teams; list chats and channels; read a chat, channel or whole thread; search; scan recent chats for text | `teams` `teams open` `teams chats` `teams read` `teams search` `teams find` | `teams_chats` `teams_read` `teams_search` `teams_find` | No, read-only | *Microsoft Teams* |
+| **Outlook mail** (work and personal) | Open Outlook; list folders and messages; read a message with its conversation; search; mark read/unread; flag/unflag; create a folder; move a message | `mail` `mail open` `mail folders` `mail list` `mail read` `mail search` `mail markread` `mail markunread` `mail flag` `mail unflag` `mail mkfolder` `mail move` | `mail_folders` `mail_list` `mail_read` `mail_search` `mail_mark` `mail_flag` `mail_create_folder` `mail_move` | Marking, flagging, creating a folder and moving only act with `--yes` (MCP: `confirm`); otherwise they preview. Never sends, deletes or renames | *Outlook mail* |
+| **Power BI** | Find and open bookmarked reports; list reports and pages; read a page; list slicers and change them; drill up and down; show the fields behind each visual | `powerbi` `powerbi bookmarks` `powerbi open` `powerbi pages` `powerbi read` `powerbi slicers` `powerbi slicer` `powerbi drill` `powerbi fields` | `powerbi_bookmarks` `powerbi_open` `powerbi_pages` `powerbi_read` `powerbi_slicers` `powerbi_slicer` `powerbi_drill` `powerbi_fields` | Slicers and drilling change the view only, never the saved report. No exports, no saving, no settings | *Power BI* (table below) |
+| **Session and monitor** | One "Allow" prompt per session; keep it attached across restarts; watch it from an Edge extension | `serve` `stop` `session` `mcp` | n/a | No | *One "Allow" per session*, *Monitor from an Edge extension* |
+
+### Power BI at a glance
+
+| You want to | Command | Notes |
+|---|---|---|
+| Find a report | `powerbi bookmarks [words]` | Reads the Edge bookmarks file |
+| Open it | `powerbi open <index\|words\|URL>` | New tab (or `--tab X`); waits for the report to render |
+| See reports and pages | `powerbi pages` | Works for published apps and for reports opened from a workspace |
+| Read the page | `powerbi read [page]` (`--report` to switch report, `--json`) | Slicer selections, KPI cards, tables, chart axes and labels, filter pane |
+| List slicers | `powerbi slicers` | Index, caption, kind (`list`, `dropdown`, `buttons`, `date`, `range`), current selection |
+| See a slicer's options | `powerbi slicer <slicer> values` | Scrolls long, lazily loaded lists |
+| Change a slicer | `powerbi slicer <slicer> set\|add\|remove <value>...` or `clear` | List, dropdown and button slicers; values match by text; shows selection before and after |
+| Set a date or number range | `powerbi slicer <slicer> range <from> <to>` | Type it in the format the slicer shows; `-` keeps one side |
+| See drillable visuals | `powerbi drill` | Charts and matrices, and whether each has a hierarchy |
+| Drill up / down | `powerbi drill <visual> up\|next\|expand` and `down <words>` or `down --index <n>` | One level per `up`; a matrix drills by its row headers; shows the visual before and after |
+| Drill down toggle | `powerbi drill <visual> mode on\|off` | The header's Drill down button |
+| Data points | `powerbi drill <visual> points` | Chart points, or a matrix's row headers |
+| Fields behind a visual | `powerbi fields [page]` | Needs the Edit view (opens the workspace copy of an app report); switches to Editing and back, never saves |
+
+Not supported: the filter pane (it is read, not changed), relative-date and relative-time slicers, exports, saving a report, and changing report settings.
+
+### Global flags
+
+A flag can go before or after the command. A value goes in the next argument, or `-t=3`. Every flag has a one-letter form, and `-h` is help.
+
+| Flag | Short | Env var | Meaning |
+|---|---|---|---|
+| `--tab <index\|id>` | `-t` | | Target tab (default: the selected tab) |
+| `--channel stable\|beta\|dev\|canary` | `-c` | `EDGE_CHANNEL` | Which Edge to attach to |
+| `--user-data-dir <dir>` | `-d` | `EDGE_USER_DATA_DIR` | Clone-mode profile copy |
+| `--endpoint <ws://...\|http://127.0.0.1:9222>` | `-e` | `EDGE_CDP_ENDPOINT` | Connect to this debug endpoint |
+| `--no-session` | `-O` | | Connect directly even if a session is running |
+| `--allow-eval` | `-E` | `EDGE_ALLOW_EVAL=1` | Expose `edge_evaluate` over MCP |
+| `--on-dialog accept\|dismiss\|leave` | `-D` | `EDGEAI_ON_DIALOG` | How to answer JavaScript dialogs an action opens |
+| `--foreground` | `-g` | | `serve`: run in this window instead of in the background |
+| `--idle <duration>` | `-I` | | `serve`: stop after this long idle (default 30m, `0` = never) |
+| `--version` | `-v` | | Print the version |
+| `--json` | `-j` | | Structured output instead of a transcript (Teams, Outlook, Power BI) |
+| `--full` | `-w` | | `screenshot`: the whole page |
+| `--max <n>` | `-N` | | `text` / `eval`: cap the result size in characters (`-1` = everything) |
+| `--limit <n>` | `-L` | | Cap the number of items returned |
+| `--chars <n>` | `-C` | | `query`: text characters per element |
+| `--selector <css>` | `-q` | | `text`: only these elements |
+| `--main` | `-M` | | `text`: main content only |
+| `--file <path>` | `-F` | | `eval`: run a script file |
+| `--submit` | `-s` | | `type`: press Enter afterwards |
+| `--append` | `-P` | | `type`: keep the existing content |
+| `--force` | `-x` | | `click`: click even if a pop-up covers the target |
+| `--account personal\|work` | `-W` | | Teams: which Teams tab |
+| `--since <date\|7d\|12h>` | `-S` | | Teams / mail: only items since then |
+| `--pages <n>` | `-G` | | Teams: extra loads of older history |
+| `--kind <kind>` | `-k` | | Teams search: `messages`, `people`, `files`... |
+| `--chats <n>` | `-n` | | Teams `find`: how many recent chats to scan |
+| `--thread <postId>` | `-H` | | Teams `read`: a channel post's whole thread |
+| `--folder <name>` | `-f` | | Mail: folder to open first (also the source folder of a change) |
+| `--unread` | `-u` | | Mail: only unread messages |
+| `--mailbox <email words>` | `-m` | | Mail: which mailbox section to open |
+| `--parent <folder>` | `-R` | | `mail mkfolder`: create under this folder |
+| `--to <folder>` | `-o` | | `mail move`: destination folder |
+| `--to-mailbox <email words>` | `-B` | | `mail move` / `mkfolder`: destination mailbox |
+| `--all` | `-a` | | `mail folders`: expand collapsed folders first |
+| `--yes` | `-y` | | Mail: really make the change (without it, preview only) |
+| `--profile <folder>` | `-p` | `EDGE_PROFILE` | Bookmarks and Power BI: Edge profile folder (`Default`, `Profile 1`) |
+| `--new-tab` | `-T` | | `bookmarks open`: open in a new tab |
+| `--report <index\|name>` | `-r` | | `powerbi read`: switch to this report first |
+| `--login-email <email>` | `-l` | `EDGE_LOGIN_EMAIL` | Teams, Outlook, Power BI: account to pick on Microsoft's "Pick an account" screen |
+| `--index <n>` | `-i` | | `powerbi drill ... down`: choose the data point by index |
+| `--text <words>` | `-X` | | `powerbi drill ... down`: choose the data point by words (this is also what a bare word means) |
+
+### Limits worth knowing
+
+- **Read what is on screen.** Teams, Outlook and Power BI are read from the page, so only what the app has rendered is returned (a scrolling table, an off-screen visual). The output says when it is partial.
+- **Sign in once.** The profile must already be signed in to Teams, Outlook and Power BI. Edge's Microsoft "Pick an account" screen is handled; any other sign-in step stops with `SIGN-IN NEEDED` for you to finish.
+- **Changes are explicit.** Mail changes need `--yes` and otherwise preview. Slicer and drill changes affect the view only: nothing is saved to the report. (Power BI itself may remember a user's own filter state, a setting of the report, so check a slicer with `powerbi slicers` rather than assuming it resets.)
+- **The Edge monitor extension** runs the basic browser commands (`status` through `wait`) and `teams`. It cannot run `eval`, `screenshot`, `dialog`, `mail`, `powerbi` or `bookmarks`.
+
 ## Why two modes?
 
 Starting with Chromium/Edge **136**, `--remote-debugging-port` is **ignored for the default profile folder**. This blocks cookie-stealing malware. That leaves two supported ways in:
@@ -127,7 +216,7 @@ Delete `.tools\` to remove it completely.
 - **Clone mode**: see `config\clone-mode.example.json`.
 - **Load the endpoint from `.env`**: `.vscode\mcp.json` runs `scripts\Start-EdgeAIMCP.ps1`, which loads the repo's `.env` (e.g. `EDGE_CDP_ENDPOINT=http://127.0.0.1:9333`) and then starts `edgeai mcp`. Variables already set in the client's `env` block or shell take precedence. Use `-EnvFile <path>` or `-AllowEval` as extra args after the script path.
 
-Tools: `edge_status, edge_tabs, edge_select_tab, edge_new_tab, edge_close_tab, edge_navigate, edge_back, edge_snapshot, edge_text, edge_query, edge_click, edge_type, edge_press, edge_scroll, edge_wait_for, edge_dialog, edge_screenshot`, the Microsoft Teams readers `teams_chats, teams_read, teams_search, teams_find` (see *Microsoft Teams*), the Outlook mail readers `mail_folders, mail_list, mail_search, mail_read` (see *Outlook mail*), the Power BI readers `powerbi_bookmarks, powerbi_open, powerbi_pages, powerbi_read, powerbi_fields` (see *Power BI*), the bookmark tools `edge_bookmarks, edge_open_bookmark`, plus `edge_evaluate` when enabled (see below).
+Tools: `edge_status, edge_tabs, edge_select_tab, edge_new_tab, edge_close_tab, edge_navigate, edge_back, edge_snapshot, edge_text, edge_query, edge_click, edge_type, edge_press, edge_scroll, edge_wait_for, edge_dialog, edge_screenshot`, the Microsoft Teams readers `teams_chats, teams_read, teams_search, teams_find` (see *Microsoft Teams*), the Outlook tools `mail_folders, mail_list, mail_search, mail_read` plus the ones that change mail only on confirmation `mail_mark, mail_flag, mail_create_folder, mail_move` (see *Outlook mail*), the Power BI tools `powerbi_bookmarks, powerbi_open, powerbi_pages, powerbi_read, powerbi_fields, powerbi_slicers, powerbi_slicer, powerbi_drill` (see *Power BI*), the bookmark tools `edge_bookmarks, edge_open_bookmark`, plus `edge_evaluate` when enabled (see below). The full list by area is in *What it supports*.
 
 The agent's usual loop is: `edge_snapshot` → choose a `[ref]` → `edge_click` / `edge_type` → read the feedback → snapshot again.
 
@@ -303,11 +392,13 @@ edgeai powerbi slicer Gateway clear              # needs the slicer's "Clear sel
 edgeai powerbi slicer Date range 5/12/2026 5/15/2026   # date/number range; "-" keeps one side
 edgeai powerbi drill                  # charts/tables of the page: which have a hierarchy and which drill controls work
 edgeai powerbi drill 4 points         # the chart's clickable data points
-edgeai powerbi drill 4 down Nuvei     # drill into a data point (index or words from `points`)
+edgeai powerbi drill 4 down Nuvei           # drill into a data point named by words in its series/label (text is the default)
+edgeai powerbi drill 4 down 2026            # a number is text too: this is the year 2026, not index 2026
+edgeai powerbi drill 4 down --index 1       # by index from `points`; -i 1 is the same
 edgeai powerbi drill 4 up             # Drill up one level (also: next, expand, mode on|off)
 ```
 
-`drill` works on charts and matrices that have a hierarchy (for example Year > Quarter > Month). `up`, `next` and `expand` click the controls in the visual's header, but only after checking that the control really is the top element at that point (reports often overlap visuals); if it is covered, they use the data point's right-click menu instead (Drill up, Expand to next level). `down <point>` always uses that menu, so it never left-clicks a data point and cannot cross-filter the page. Only the drill commands are ever clicked from the menu, never Include or Exclude. Each call shows the visual's axes and data before and after, and warns when nothing changed.
+`drill` works on charts and matrices that have a hierarchy (for example Year > Quarter > Month). `up`, `next` and `expand` click the controls in the visual's header, but only after checking that the control really is the top element at that point (reports often overlap visuals); if it is covered, they use the data point's right-click menu instead (Drill up, Expand to next level). `down <point>` always uses that menu, so it never left-clicks a data point and cannot cross-filter the page. Only the drill commands are ever clicked from the menu, never Include or Exclude. Each `up` pops one level (a matrix expanded to three levels and then drilled once needs several `up`s, and a drill-down filter such as "Year is 2026" goes away when the drill level is popped). Each call shows the visual's axes and data before and after, and warns when nothing changed.
 
 `read` returns the report notes, the **slicer selections** (date range, currency, filters, each with its caption), KPI cards, tables (the rows Power BI has rendered), chart axes and data labels, and the filter pane. It waits for the report to render (a big report can take a minute) and says so if it timed out. Charts are best-effort: you get the labels Power BI exposes, so use `screenshot --tab <id>` to see the page itself. Only visuals rendered on screen are read, so a long page or a scrolling table can be partial; the output says when a table scrolls.
 
@@ -371,7 +462,8 @@ internal/browser/    core driver: tabs, snapshot/refs, input, screenshots, feedb
                      input.go + util.go (helpers the app packages build on) (+ tests)
   outlook/           Outlook on the web: folders/list/read/search/move/mark/flag (lib.go = in-page JS)
   teams/             Microsoft Teams: chats/channels/read/search/find (lib.go = in-page JS)
-  powerbi/           Power BI on the web: bookmarks/open/pages/read/fields (lib.go = in-page JS)
+  powerbi/           Power BI on the web: bookmarks/open/pages/read/fields, slicers.go (slicer actions),
+                     drill.go (drill up/down) (lib.go = in-page JS)
                      each app package wraps *browser.Browser in a Client: outlook.New(b)
 internal/cmds/       command layer shared by CLI, MCP and the session
 internal/daemon/     edgeai serve: local session server, client, background start (+ tests)

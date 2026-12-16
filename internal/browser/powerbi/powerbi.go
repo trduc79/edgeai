@@ -259,6 +259,8 @@ type PBIOpts struct {
 	Report  string // read: open this report of the app first (index or text)
 	NewTab  bool   // open: always a new tab (the default unless Tab is set)
 	Email   string // work account to pick on Microsoft's "Pick an account" screen (EDGE_LOGIN_EMAIL)
+	PointIndex string // drill down: the data point by its index (from `drill <visual> points`)
+	PointText  string // drill down: the data point by words in its series and label
 }
 
 type pbiState struct {

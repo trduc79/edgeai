@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -390,12 +391,15 @@ func tools(run cmds.Runner, allowEval bool) []tool {
 		tool{"powerbi_drill", "Power BI on the web: drill up and down on charts and matrices that have a hierarchy. " +
 			"Without visual it lists the page's charts and tables (index, type, title) and whether each has a hierarchy and which drill controls are enabled. " +
 			"With visual (index or words of title/type) and action: up = Drill up one level; next = go to the next level for all data points; expand = expand all down one level; " +
-			"mode (values [\"on\"|\"off\"]) = the Drill down toggle; points = list the clickable data points; down (values = [data point index or words]) = drill into that data point " +
-			"(turns Drill down on for the click and back off afterwards). Returns what the visual showed before and after. It changes the view only (nothing is saved to the report). " +
+			"mode (values [\"on\"|\"off\"]) = the Drill down toggle; points = list the clickable data points (a matrix: its row headers); " +
+			"down = drill into one data point, named by pointText (words in its series and label, e.g. \"2026\" or \"Blockfort\"; text is the default and is never read as an index) or, only when you mean an index, pointIndex (from points); never both. " +
+			"Returns what the visual showed before and after. It changes the view only (nothing is saved to the report). " +
 			"Then call powerbi_read for the new numbers.",
 			schema(map[string]any{"visual": desc(pStr, "Index from the list, or words of the visual's title or type; omit to list"),
 				"action": desc(pStr, "up | down | next | expand | mode | points"),
-				"values": map[string]any{"type": "array", "items": pStr, "description": "down: the data point (index or words); mode: [\"on\"] or [\"off\"]"},
+				"values":     map[string]any{"type": "array", "items": pStr, "description": "mode: [\"on\"] or [\"off\"]"},
+				"pointIndex": desc(pNum, "down: the data point's index from the points action (a number, never text)"),
+				"pointText":  desc(pStr, "down: words in the data point's series and label; always treated as text, even if it looks like a number (a year)"),
 				"json":   desc(pBool, "Structured JSON instead of text"), "tab": pTab}),
 			pbi("drill", func(a args, r *cmds.Request) {
 				if v := a.str("visual"); v != "" {
@@ -408,6 +412,10 @@ func tools(run cmds.Runner, allowEval bool) []tool {
 						}
 					}
 				}
+				if a["pointIndex"] != nil {
+					r.Index = strconv.Itoa(int(a.num("pointIndex", 0)))
+				}
+				r.Text = a.str("pointText")
 				r.JSON = a.boolean("json")
 			})},
 		tool{"powerbi_read", "Power BI on the web: read the open report page as text: notes, slicer selections (date range, currency, filters), KPI cards, tables, chart axes and data labels, filter pane. " +

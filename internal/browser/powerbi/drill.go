@@ -251,18 +251,21 @@ func (r *PBIDrillResult) Transcript() string {
 	return strings.TrimRight(sb.String(), "\n")
 }
 
-// matchDrillPoint picks a data point by index or by words (all must appear in
-// "series label"), listing the candidates when there is not exactly one.
-func matchDrillPoint(pts []PBIDrillPoint, spec string) (PBIDrillPoint, error) {
-	spec = strings.TrimSpace(spec)
-	if n, err := strconv.Atoi(spec); err == nil && len(spec) <= 4 {
-		for _, p := range pts {
-			if p.Index == n {
-				return p, nil
-			}
+// matchDrillIndex picks the data point with exactly this index.
+func matchDrillIndex(pts []PBIDrillPoint, n int) (PBIDrillPoint, error) {
+	for _, p := range pts {
+		if p.Index == n {
+			return p, nil
 		}
-		return PBIDrillPoint{}, fmt.Errorf("no data point %d (list them with `powerbi drill <visual> points`)", n)
 	}
+	return PBIDrillPoint{}, fmt.Errorf("no data point with index %d (list them with `powerbi drill <visual> points`)", n)
+}
+
+// matchDrillText picks a data point by words that must all appear in "series label"
+// (any case), listing the candidates when there is not exactly one. Text is the default way to
+// name a data point and is never read as an index, so a year such as 2026 matches by text.
+func matchDrillText(pts []PBIDrillPoint, spec string) (PBIDrillPoint, error) {
+	spec = strings.TrimSpace(spec)
 	var hit []PBIDrillPoint
 	for _, p := range pts {
 		hay := strings.ToLower(p.Series + " " + p.Label)
@@ -286,7 +289,26 @@ func matchDrillPoint(pts []PBIDrillPoint, spec string) (PBIDrillPoint, error) {
 	for _, p := range list[:min(len(list), 12)] {
 		lines = append(lines, fmt.Sprintf("%d  %s %s", p.Index, p.Series, p.Label))
 	}
-	return PBIDrillPoint{}, fmt.Errorf("data point %q: %s. Choose one by index or more words:\n  %s", spec, msg, strings.Join(lines, "\n  "))
+	return PBIDrillPoint{}, fmt.Errorf("data point text %q: %s. Choose one by giving more words, or by index with --index <n>:\n  %s", spec, msg, strings.Join(lines, "\n  "))
+}
+
+// selectDrillPoint picks the data point: by --index (o.PointIndex) or by --text (o.PointText). Words given
+// without either are text: a bare argument is never read as an index, so `down 2026` is the label 2026.
+// An index must be asked for explicitly.
+func selectDrillPoint(pts []PBIDrillPoint, o PBIOpts, words []string) (PBIDrillPoint, error) {
+	switch {
+	case o.PointIndex != "" && o.PointText != "":
+		return PBIDrillPoint{}, errors.New("give the data point as --index or --text, not both")
+	case o.PointIndex != "":
+		n, err := strconv.Atoi(strings.TrimSpace(o.PointIndex))
+		if err != nil || n < 0 {
+			return PBIDrillPoint{}, fmt.Errorf("--index %q is not a data point index (a number from `powerbi drill <visual> points`)", o.PointIndex)
+		}
+		return matchDrillIndex(pts, n)
+	case o.PointText != "":
+		return matchDrillText(pts, o.PointText)
+	}
+	return matchDrillText(pts, strings.Join(words, " "))
 }
 
 // PowerBIDrill drills one visual. action: up, next, expand, mode (args: on|off),
@@ -300,8 +322,8 @@ func (b *Client) PowerBIDrill(o PBIOpts, visual, action string, args []string) (
 			return nil, errors.New("powerbi drill mode: give on or off")
 		}
 	case "down":
-		if len(args) == 0 {
-			return nil, errors.New("powerbi drill down: give the data point (index or words from `powerbi drill <visual> points`)")
+		if len(args) == 0 && o.PointIndex == "" && o.PointText == "" {
+			return nil, errors.New("powerbi drill down: give the data point as words (text, the default) or with --index <n> / -i <n> (see `powerbi drill <visual> points`)")
 		}
 	default:
 		return nil, fmt.Errorf("powerbi drill: unknown action %q (up, down, next, expand, mode, points)", action)
@@ -477,7 +499,7 @@ func (b *Client) PowerBIDrill(o PBIOpts, visual, action string, args []string) (
 		for _, r := range raw {
 			pts = append(pts, PBIDrillPoint{r.Index, r.Series, r.Label, r.X, r.Y, r.Hit})
 		}
-		p, perr := matchDrillPoint(pts, strings.Join(args, " "))
+		p, perr := selectDrillPoint(pts, o, args)
 		if perr != nil {
 			return nil, perr
 		}

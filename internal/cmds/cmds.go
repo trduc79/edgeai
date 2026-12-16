@@ -59,6 +59,8 @@ type Request struct {
 	// powerbi
 	Report string `json:"report,omitempty"`     // powerbi read: open this report of the app first (index or name)
 	Email  string `json:"loginEmail,omitempty"` // powerbi: account to pick on the Microsoft account picker
+	Index  string `json:"index,omitempty"`      // powerbi drill down: the data point by index (never read as text)
+	Text   string `json:"text,omitempty"`       // powerbi drill down: the data point by words (never read as an index)
 }
 
 // Image is a binary (PNG) result.
@@ -316,7 +318,7 @@ func runMail(b *browser.Browser, r Request) (any, error) {
 // runPowerBI handles `powerbi <sub> [args]` (Power BI on the web helpers: read, plus slicer changes, which are view state only).
 func runPowerBI(b *browser.Browser, r Request) (any, error) {
 	pc := powerbi.New(b)
-	o := powerbi.PBIOpts{Tab: r.Tab, Profile: r.Profile, Report: r.Report, NewTab: r.NewTab, Email: b.LoginEmail(r.Email, r.Profile)}
+	o := powerbi.PBIOpts{Tab: r.Tab, Profile: r.Profile, Report: r.Report, NewTab: r.NewTab, Email: b.LoginEmail(r.Email, r.Profile), PointIndex: r.Index, PointText: r.Text}
 	sub, rest := arg(r, 0), ""
 	if len(r.Args) > 1 {
 		rest = strings.Join(r.Args[1:], " ")

@@ -126,9 +126,12 @@ Power BI on the web (app.powerbi.com; reads, and changes slicers: view state onl
                               the Drill down toggle
   powerbi drill <visual> points
                               the chart's clickable data points (index, series, label)
-  powerbi drill <visual> down <point>
-                              drill into a data point (index or words). Turns Drill down on for the
-                              click and back off after. Shows the visual before and after
+  powerbi drill <visual> down <words>
+                              drill into a data point named by words in its series and label (a matrix:
+                              its row headers, e.g. 2026). Words are always text, never an index.
+                              By index instead: down --index <n> (or -i <n>), n from 'points'
+                              (--text <words> is the same as the bare words). Shows the visual
+                              before and after
   powerbi fields [page]       which fields (table and column or measure) each visual uses: its field
                               wells. Needs the Edit view, which reports inside an app do not have, so
                               for an app report it opens the workspace copy (groups/<ws>/reports/<id>)
@@ -160,6 +163,17 @@ Global flags (or env vars):
   --on-dialog accept|dismiss|leave   answer JS dialogs that an action opens (EDGEAI_ON_DIALOG).
                               Default: leave when a session is running (answer later with
                               'dialog'), dismiss otherwise (a new connection cannot see an older dialog)
+
+Short forms (-t 3 is --tab 3; a value goes in the next argument, or -t=3; -h is help):
+  Instance   -t --tab  -c --channel  -d --user-data-dir  -e --endpoint  -O --no-session
+             -E --allow-eval  -D --on-dialog  -g --foreground  -I --idle  -v --version
+  Output     -j --json  -w --full  -N --max  -L --limit  -C --chars  -q --selector  -M --main
+             -F --file  -s --submit  -P --append  -x --force
+  Teams      -W --account  -S --since  -G --pages  -k --kind  -n --chats  -H --thread
+  Mail       -f --folder  -u --unread  -m --mailbox  -R --parent  -o --to  -B --to-mailbox
+             -a --all  -y --yes
+  Browser    -p --profile  -T --new-tab
+  Power BI   -r --report  -l --login-email  -i --index  -X --text
 
 How Edge must be running (pick one):
   ATTACH: in your normal Edge open edge://inspect/#remote-debugging and tick
@@ -217,11 +231,26 @@ func main() {
 	mailbox := fs.String("mailbox", "", "")
 	report := fs.String("report", "", "")
 	loginEmail := fs.String("login-email", "", "")
+	var pointIndex string
+	fs.StringVar(&pointIndex, "index", "", "")
+	pointText := fs.String("text", "", "")
 
 	// Allow flags anywhere: split argv into flags and positionals.
 	var flagArgs, pos []string
 	boolFlags := map[string]bool{"allow-eval": true, "submit": true, "append": true, "full": true, "force": true,
 		"main": true, "no-session": true, "foreground": true, "version": true, "help": true, "h": true, "json": true, "new-tab": true, "unread": true, "yes": true, "all": true}
+	// Short forms (-t 3 is --tab 3): aliases of the same value, so every flag type works.
+	for long, short := range shortFlags {
+		if f := fs.Lookup(long); f != nil {
+			fs.Var(f.Value, short, "")
+		}
+	}
+	// Flags that take no value (so the next argument is not swallowed), long and short alike.
+	fs.VisitAll(func(f *flag.Flag) {
+		if b, ok := f.Value.(interface{ IsBoolFlag() bool }); ok && b.IsBoolFlag() {
+			boolFlags[f.Name] = true
+		}
+	})
 	argv := os.Args[1:]
 	for i := 0; i < len(argv); i++ {
 		a := argv[i]
@@ -347,7 +376,7 @@ func main() {
 	req := cmds.Request{Cmd: cmd, Args: rest, Tab: *tab, Force: *force, Submit: *submit, Append: *appendText,
 		Full: *full, Main: *mainOnly, Selector: *selector, Max: *maxChars, Limit: *limit, Chars: *chars, OnDialog: *onDialog,
 		Account: *account, Since: *since, Pages: *pages, Kind: *kind, Chats: *nChats, JSON: *asJSON, Thread: *thread,
-		Profile: *profile, NewTab: *newTab, Folder: *folder, Unread: *unread, Report: *report, Email: *loginEmail, To: *moveTo, ToMailbox: *toMailbox, Yes: *yes, All: *all, Parent: *parent, Mailbox: *mailbox}
+		Profile: *profile, NewTab: *newTab, Folder: *folder, Unread: *unread, Report: *report, Email: *loginEmail, Index: pointIndex, Text: *pointText, To: *moveTo, ToMailbox: *toMailbox, Yes: *yes, All: *all, Parent: *parent, Mailbox: *mailbox}
 	switch cmd {
 	case "eval":
 		if *file != "" {
@@ -492,6 +521,18 @@ func handleNative(req nativeRequest) map[string]any {
 	default:
 		return map[string]any{"ok": false, "connected": true, "error": "unknown op: " + req.Op}
 	}
+}
+
+// shortFlags maps each long flag to its one-letter form. -h is help (reserved).
+var shortFlags = map[string]string{
+	"tab": "t", "channel": "c", "user-data-dir": "d", "endpoint": "e", "allow-eval": "E",
+	"no-session": "O", "foreground": "g", "idle": "I", "version": "v", "on-dialog": "D",
+	"submit": "s", "append": "P", "full": "w", "force": "x", "main": "M", "max": "N", "file": "F",
+	"limit": "L", "chars": "C", "selector": "q", "json": "j",
+	"account": "W", "since": "S", "pages": "G", "kind": "k", "chats": "n", "thread": "H",
+	"profile": "p", "new-tab": "T", "folder": "f", "unread": "u", "to": "o", "to-mailbox": "B",
+	"yes": "y", "all": "a", "parent": "R", "mailbox": "m", "report": "r", "login-email": "l",
+	"index": "i", "text": "X",
 }
 
 func isNumber(s string) bool {
