@@ -417,6 +417,17 @@ func tools(run cmds.Runner, allowEval bool) []tool {
 				r.Args = append(r.Args, "history")
 				r.Limit, r.Refresh, r.JSON = int(a.num("limit", 0)), a.boolean("refresh"), a.boolean("json")
 			})},
+		tool{"powerbi_lineage", "Power BI on the web: the lineage of the semantic model behind the open report (the Lineage dropdown of its Model view). " +
+			"scope=item (default): the model and the items around it: the reports that use it, and what feeds it. scope=workspace: the whole workspace's lineage page: the data sources (Snowflake, Excel on SharePoint, ...) " +
+			"and the semantic models, with the arrows between them (data flows from source to model to report). Read-only; nothing is changed or notified. " +
+			"SLOW (opens the model's Model view): runs as a background job; on NOT FINISHED YET call powerbi_job with the job id.",
+			schema(map[string]any{"scope": desc(pStr, "item (default) | workspace"), "json": desc(pBool, "Structured JSON instead of text"), "tab": pTab}),
+			pbi("lineage", func(a args, r *cmds.Request) {
+				if v := a.str("scope"); v != "" {
+					r.Args = append(r.Args, v)
+				}
+				r.JSON = a.boolean("json")
+			})},
 		tool{"powerbi_cache","Power BI on the web: list what powerbi_model and powerbi_fields have cached (semantic models by model id, report field mappings by report id, with when they were read), or clear entries. " +
 			"A cached model or field mapping is returned at once, with no browser steps; pass refresh to read again.",
 			schema(map[string]any{"clear": desc(pStr, "Omit to list. \"all\", or a model or report id, or part of a file name, to remove those entries")}),
@@ -653,7 +664,7 @@ func Log(format string, a ...any) { fmt.Fprintf(os.Stderr, format+"\n", a...) }
 
 // longTools are the tools that run as background jobs (see jobs.go).
 var longTools = map[string]bool{"powerbi_model": true, "powerbi_fields": true, "powerbi_measures": true, "powerbi_measure": true,
-	"powerbi_refresh": true, "powerbi_refresh_schedule": true, "powerbi_refresh_history": true}
+	"powerbi_refresh": true, "powerbi_refresh_schedule": true, "powerbi_refresh_history": true, "powerbi_lineage": true}
 
 // runLong starts (or, for powerbi_job, finds) a job and waits for it for one
 // jobWait; past that it answers "not finished yet, call powerbi_job".

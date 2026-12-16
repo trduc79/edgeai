@@ -444,6 +444,12 @@ func runPowerBI(b *browser.Browser, r Request) (any, error) {
 			return x.Transcript(), nil
 		}
 		return nil, errors.New("powerbi refresh: usage `powerbi refresh [--yes]` (Data only; without --yes it only checks), `powerbi refresh schedule`, `powerbi refresh history [--limit N|--all] [--refresh]`")
+	case "lineage": // lineage [item|workspace]: the Lineage dropdown of the Model view (read-only)
+		l, err := pc.PowerBILineage(o, rest)
+		if err != nil || r.JSON {
+			return l, err
+		}
+		return l.Transcript(), nil
 	case "fields":
 		f, err := pc.PowerBIFields(o, rest)
 		if err != nil || r.JSON {
@@ -488,5 +494,5 @@ func runPowerBI(b *browser.Browser, r Request) (any, error) {
 		}
 		return s.Transcript(), nil
 	}
-	return nil, fmt.Errorf("powerbi: unknown subcommand %q (status, bookmarks, open, pages, read, fields, model, measures, measure, refresh, cache, slicers, slicer, drill)", sub)
+	return nil, fmt.Errorf("powerbi: unknown subcommand %q (status, bookmarks, open, pages, read, fields, model, measures, measure, refresh, lineage, cache, slicers, slicer, drill)", sub)
 }

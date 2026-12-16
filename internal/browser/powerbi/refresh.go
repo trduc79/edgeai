@@ -565,12 +565,12 @@ const pbiRefreshLib = `(() => {
     return out;
   }
 
-  // The Close button of the open dialog (the last visible button with exactly that text).
+  // The Close (or Cancel) button of the open dialog: the last visible button with exactly that text.
   function closeBtn() {
     let best = null;
     for (const d of docs()) {
       for (const b of d.doc.querySelectorAll('button,[role=button]')) {
-        if (shown(b) && (flat(b.innerText) === 'Close' || b.getAttribute('aria-label') === 'Close')) best = Object.assign({ found: true }, centre(b, d));
+        if (shown(b) && (/^(Close|Cancel)$/.test(flat(b.innerText)) || b.getAttribute('aria-label') === 'Close')) best = Object.assign({ found: true }, centre(b, d));
       }
     }
     return best || { found: false };

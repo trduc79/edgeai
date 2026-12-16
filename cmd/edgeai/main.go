@@ -165,6 +165,11 @@ Power BI on the web (app.powerbi.com; reads, and changes slicers: view state onl
                               refresh id (UUID). --limit N (default 10), --all. Details of finished
                               refreshes are cached per model by id, so later reads open only new or
                               running ones; --refresh opens them all again. --json
+  powerbi lineage [item|workspace]
+                              the Lineage dropdown of the model's Model view, read-only. item (default): the
+                              model with the reports that use it and what feeds it. workspace: the
+                              workspace's lineage page, with the data sources (Snowflake, Excel, ...) and the
+                              arrows between them. --json
   powerbi model               the semantic model behind the report: tables with their columns, measures
                               and hierarchies, and the relationships (which column of which table links
                               to which, cardinality, filter direction, active). It clicks "View semantic
