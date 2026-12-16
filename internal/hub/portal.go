@@ -149,6 +149,9 @@ func (m *master) portalHandler(port int, token string) http.Handler {
 			writeJSON(w, Response{Error: err.Error()})
 			return
 		}
+		if d, ok := res["dir"].(string); ok {
+			res["dir"] = tilde(d)
+		}
 		writeJSON(w, res)
 	}))
 	mux.HandleFunc("/api/cache/read", api(false, func(w http.ResponseWriter, r *http.Request) {
@@ -232,6 +235,9 @@ func (m *master) info() map[string]any {
 	sort.Slice(leases, func(i, j int) bool { return leases[i].Since.Before(leases[j].Since) })
 
 	l := m.listing()
+	for i := range l.Profiles {
+		l.Profiles[i].Where = tilde(l.Profiles[i].Where)
+	}
 	if l.Profiles == nil {
 		l.Profiles = []ProfileInfo{}
 	}
@@ -242,7 +248,27 @@ func (m *master) info() map[string]any {
 		"master": map[string]any{"pid": os.Getpid(), "version": m.node.Version, "requests": reqs, "idleFor": idle,
 			"idleTimeout": m.node.Idle.String(), "groupSize": m.node.Size, "started": m.started.Format(time.RFC3339),
 			"uptime": time.Since(m.started).Round(time.Second).String()},
-		"dir": Dir(), "cacheDir": filepath.Join(browser.StateDir(), "cache"),
+		"dir": tilde(Dir()), "cacheDir": tilde(filepath.Join(browser.StateDir(), "cache")),
 		"nodes": nodes, "profiles": l.Profiles, "edgeProfiles": l.Edge, "leases": leases,
+	}
+}
+
+// tilde shows the user's home folder as ~, so the page does not print the account name.
+func tilde(s string) string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return s
+	}
+	lh, ls := strings.ToLower(home), strings.ToLower(s)
+	var out strings.Builder
+	for {
+		i := strings.Index(ls, lh)
+		if i < 0 {
+			out.WriteString(s)
+			return out.String()
+		}
+		out.WriteString(s[:i])
+		out.WriteString("~")
+		s, ls = s[i+len(home):], ls[i+len(home):]
 	}
 }

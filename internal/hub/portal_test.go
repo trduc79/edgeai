@@ -55,3 +55,17 @@ func TestPortalAuthOriginAndCache(t *testing.T) {
 		t.Error("login code not checked")
 	}
 }
+
+func TestTildeHidesHome(t *testing.T) {
+	home, _ := os.UserHomeDir()
+	got := tilde(filepath.Join(home, ".edgeai", "cache"))
+	if !strings.HasPrefix(got, "~") || strings.Contains(strings.ToLower(got), strings.ToLower(home)) {
+		t.Fatalf("home folder leaked: %q", got)
+	}
+	if got := tilde("clone " + filepath.Join(home, "x") + " (P)"); !strings.HasPrefix(got, "clone ~") {
+		t.Fatalf("mid-string path not shortened: %q", got)
+	}
+	if tilde(`D:\other\place`) != `D:\other\place` {
+		t.Fatal("a path outside home was changed")
+	}
+}
