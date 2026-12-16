@@ -121,7 +121,7 @@ func edgeExe(channel string) (string, error) {
 // the user, so the caller only sets it after being told so).
 func startClone(s Spec, create bool, logf func(string, ...any)) (Spec, error) {
 	if s.UserDataDir == "" {
-		s.UserDataDir = filepath.Join(ClonesDir(), safeName(s.Name))
+		s.UserDataDir = filepath.Join(ProfilesDir(), safeName(s.Name))
 	}
 	if s.ProfileName == "" {
 		s.ProfileName = lastUsedProfile(s.UserDataDir)

@@ -69,3 +69,20 @@ func TestTildeHidesHome(t *testing.T) {
 		t.Fatal("a path outside home was changed")
 	}
 }
+
+func TestUserDataDirMatchIsExact(t *testing.T) {
+	cl := `"C:\Program Files\msedge.exe" --user-data-dir="C:\x\EdgeAIControl\User Data" --profile-directory=Default --remote-debugging-port=9333`
+	if d := userDataDirOf(cl); d != `C:\x\EdgeAIControl\User Data` {
+		t.Fatalf("parsed %q", d)
+	}
+	if sameDir(userDataDirOf(cl), `C:\x\EdgeAIControl\User`) {
+		t.Fatal(`"User" matched "User Data"`)
+	}
+	crash := `msedge.exe --type=crashpad-handler "--user-data-dir=C:\x\EdgeAIControl\User Data" /prefetch:4`
+	if sameDir(userDataDirOf(crash), `C:\x\EdgeAIControl\User`) || !sameDir(userDataDirOf(crash), `C:\x\EdgeAIControl\User Data`) {
+		t.Fatalf("whole-argument quoting mis-parsed: %q", userDataDirOf(crash))
+	}
+	if !sameDir(userDataDirOf(`msedge.exe --user-data-dir=C:\x\OR\ --foo`), `c:\x\or`) {
+		t.Fatal("same dir not recognised")
+	}
+}

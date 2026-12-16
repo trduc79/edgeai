@@ -24,5 +24,17 @@ func registryPath() string { return filepath.Join(Dir(), "profiles.json") }
 // LogPath is the orchestrator's log when a CLI call started it in the background.
 func LogPath() string { return filepath.Join(Dir(), "orchestrator.log") }
 
-// ClonesDir is where profiles cloned by edgeai itself live.
-func ClonesDir() string { return filepath.Join(Dir(), "clones") }
+// ProfilesDir is where every cloned profile lives: ~/.edgeai/profiles/<name>. Each folder is the
+// user-data-dir of one clone.
+func ProfilesDir() string { return filepath.Join(Dir(), "profiles") }
+
+// legacyProfilesDir is where clones lived before: %LOCALAPPDATA%\EdgeAIControl (made by Start-EdgeClone.ps1).
+func legacyProfilesDir() string {
+	if os.Getenv("EDGEAI_STATE_DIR") != "" { // tests and relocated state: no machine-wide legacy folder
+		return ""
+	}
+	if d := os.Getenv("LOCALAPPDATA"); d != "" {
+		return filepath.Join(d, "EdgeAIControl")
+	}
+	return ""
+}

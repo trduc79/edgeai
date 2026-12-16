@@ -143,7 +143,7 @@ func (r *registry) Remember(s Spec) {
 }
 
 // Known returns the remembered profiles plus clones found on disk that were made before the
-// registry existed (the %LOCALAPPDATA%\EdgeAIControl folders Start-EdgeClone.ps1 creates).
+// registry existed (the old %LOCALAPPDATA%\EdgeAIControl folders).
 func (r *registry) Known() []Spec {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -169,12 +169,34 @@ func (r *registry) Known() []Spec {
 	return list
 }
 
+// legacyCloneRoots are the folders whose subfolders are clones: the current one, and the old one
+// until `edgeai profiles-migrate` has moved its clones.
 func legacyCloneRoots() []string {
-	var roots []string
-	if d := os.Getenv("LOCALAPPDATA"); d != "" {
-		roots = append(roots, filepath.Join(d, "EdgeAIControl"))
+	roots := []string{ProfilesDir()}
+	if l := legacyProfilesDir(); l != "" {
+		roots = append(roots, l)
 	}
-	return append(roots, ClonesDir())
+	return roots
+}
+
+// Rebase points every remembered clone under oldRoot at newRoot (after the folders were moved). The
+// debug port is forgotten: the clone is started again.
+func (r *registry) Rebase(oldRoot, newRoot string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	list := r.load()
+	changed := false
+	for i := range list {
+		rel, err := filepath.Rel(oldRoot, list[i].UserDataDir)
+		if err != nil || strings.HasPrefix(rel, "..") || rel == "." {
+			continue
+		}
+		list[i].UserDataDir, list[i].Port = filepath.Join(newRoot, rel), 0
+		changed = true
+	}
+	if changed {
+		_ = r.save(list)
+	}
 }
 
 // Lookup finds a remembered or discovered profile by name (case-insensitive).

@@ -5,7 +5,7 @@
 [CmdletBinding()]
 param(
   [ValidateSet('stable','beta','dev','canary')] [string]$Channel = 'stable',
-  [string]$CloneDir = (Join-Path $env:LOCALAPPDATA 'EdgeAIControl\User Data')
+  [string]$CloneDir = (Join-Path $HOME '.edgeai\profiles\User Data')
 )
 $channelFolder = @{ stable='Edge'; beta='Edge Beta'; dev='Edge Dev'; canary='Edge SxS' }[$Channel]
 $defaultDir = Join-Path $env:LOCALAPPDATA "Microsoft\$channelFolder\User Data"

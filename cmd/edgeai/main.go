@@ -32,6 +32,8 @@ Orchestrator (every edgeai of a user shares ~/.edgeai; 3 processes, one master, 
   session                     master pid, nodes alive, running profiles
   portal                      open the web portal: overview, caches (read / purge), playground for tabs
                               and commands (--no-open = just print the link)
+  profiles-migrate [--yes]    move the clones from %%LOCALAPPDATA%%\EdgeAIControl to ~/.edgeai/profiles (closes
+                              their Edge first). Without --yes it only shows the plan
   profiles                    running profiles, clones made before, your Edge profiles you could clone
   profile-open <name|attach|clone>
                               start/reuse a known profile; attach = your own Edge (one Allow prompt);
@@ -383,6 +385,33 @@ func main() {
 			}
 		}
 		out(map[string]any{"portal": u, "note": "opens in your default browser; the link logs that browser in, keep it to yourself"})
+		return
+	case "profiles-migrate":
+		steps, err := hub.PlanProfileMigration()
+		if err != nil {
+			fail(err)
+		}
+		if len(steps) == 0 {
+			out(map[string]any{"migrate": "nothing to do", "to": hub.ProfilesDir()})
+			return
+		}
+		if !*yes {
+			out(map[string]any{"migrate": "preview", "to": hub.ProfilesDir(), "steps": steps,
+				"note": "Edge is closed first for every folder marked running (its own close, never killed). Run again with --yes to do it."})
+			return
+		}
+		if st, err := hub.Find(); err == nil { // the orchestrator may hold connections to these clones
+			_ = hub.ClientFor(st).Stop()
+		}
+		steps, err = hub.MigrateProfiles(func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) })
+		res := map[string]any{"migrate": "done", "to": hub.ProfilesDir(), "steps": steps}
+		if err != nil {
+			res["migrate"] = "stopped"
+			res["error"] = err.Error()
+			out(res)
+			os.Exit(1)
+		}
+		out(res)
 		return
 	case "stop":
 		st, err := hub.Find()

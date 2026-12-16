@@ -20,7 +20,7 @@
 param(
   [ValidateSet('stable','beta','dev','canary')] [string]$Channel = 'stable',
   [string]$ProfileName = 'Default',
-  [string]$CloneDir = (Join-Path $env:LOCALAPPDATA 'EdgeAIControl\User Data'),
+  [string]$CloneDir = (Join-Path $HOME '.edgeai\profiles\User Data'),
   [int]$Port = 9333,
   [switch]$Refresh,
   # Unpacked dev extension folder(s) to load on launch (each must hold a
@@ -48,7 +48,7 @@ $dstProfile = Join-Path $CloneDir $ProfileName
 
 # Prefer an existing clone to a new copy (copying takes minutes): when no
 # -CloneDir was given and the default folder has no clone of this profile, reuse
-# one that already exists under ...\EdgeAIControl (newest first). An explicit
+# one that already exists under ...\.edgeai\profiles (newest first). An explicit
 # -CloneDir is always honoured, and -Refresh still re-copies.
 if (-not $Refresh -and -not $PSBoundParameters.ContainsKey('CloneDir') -and -not (Test-Path $dstProfile)) {
   $root = Split-Path -Parent $CloneDir

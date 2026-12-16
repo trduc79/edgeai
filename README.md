@@ -129,7 +129,7 @@ Edge then writes a `DevToolsActivePort` file into `%LOCALAPPDATA%\Microsoft\Edge
 ```powershell
 .\scripts\Start-EdgeClone.ps1            # copies "Default" profile once, launches with port 9333
 .\scripts\Start-EdgeClone.ps1 -Refresh   # re-copy from your real profile
-$env:EDGE_USER_DATA_DIR = "$env:LOCALAPPDATA\EdgeAIControl\User Data"
+$env:EDGE_USER_DATA_DIR = "$HOME\.edgeai\profiles\User Data"
 bin\edgeai.exe status
 ```
 
@@ -174,7 +174,7 @@ MCP tools: `edge_profiles`, `edge_open_profile`. Each MCP session remembers its 
 - **Stops by itself** after 30 minutes without requests (`serve --idle 2h`, or `--idle 0` for never). `edgeai serve --foreground` runs one process of the group in the console. `--nodes N` changes the group size (default 3).
 - **Several profiles at once:** the orchestrator can hold your own Edge and several clones side by side; a request goes to the profile its edgeai selected.
 - **Dialogs survive between commands:** an alert opened by `click` stays open, and a later `edgeai dialog accept` answers it.
-- **Moved:** state, leases and the Power BI cache now live in `~/.edgeai` (`EDGEAI_STATE_DIR` overrides). An existing cache in `%LOCALAPPDATA%\edgeai\cache` is moved there once. Clones from `Start-EdgeClone.ps1` (`%LOCALAPPDATA%\EdgeAIControl\*`) are found automatically; clones edgeai makes itself go to `~/.edgeai/clones`.
+- **Moved:** state, leases and the Power BI cache now live in `~/.edgeai` (`EDGEAI_STATE_DIR` overrides). An existing cache in `%LOCALAPPDATA%\edgeai\cache` is moved there once. Every clone lives in `~/.edgeai/profiles/<name>` (the default of `Start-EdgeClone.ps1` too). Clones in the old `%LOCALAPPDATA%\EdgeAIControl` are still found; `edgeai profiles-migrate` shows what it would move, and `edgeai profiles-migrate --yes` closes their Edge (its own close, never killed) and moves them.
 
 **Security:**
 - The master listens on **127.0.0.1 only**, on a random port.
@@ -356,7 +356,7 @@ edgeai teams find "cam on" --chats 20         # scan the 20 most recent chats' h
 
 **One clone per account.** A work account usually lives in a different Edge profile. Clone it into its own folder on its own port, and sign in there once:
 ```powershell
-.\scripts\Start-EdgeClone.ps1 -ProfileName "Profile 8" -CloneDir "$env:LOCALAPPDATA\EdgeAIControl\Work" -Port 9334
+.\scripts\Start-EdgeClone.ps1 -ProfileName "Profile 8" -CloneDir "$HOME\.edgeai\profiles\Work" -Port 9334
 edgeai --endpoint http://127.0.0.1:9334 teams open work
 edgeai --endpoint http://127.0.0.1:9334 teams chats
 ```
@@ -455,7 +455,7 @@ edgeai powerbi drill 4 up             # Drill up one level (also: next, expand, 
 - If Microsoft then asks for a **password**, a verification (MFA, approval, code) or anything else, the command stops at once with a `SIGN-IN NEEDED` error that names the tab and the step; you complete it in that tab and run the command again. Nothing is ever typed or entered for you.
 - With no usable email, any sign-in page that stays up for more than a few seconds gives the same `SIGN-IN NEEDED` error.
 
-**Which profile.** `Start-EdgeClone.ps1` clones `Default` unless you pass `-ProfileName`; on this machine `Default` is the personal profile and the OR work profile is `Profile 1`, so for Power BI, Teams or Outlook at OR run `.\scripts\Start-EdgeClone.ps1 -ProfileName "Profile 1" -CloneDir "$env:LOCALAPPDATA\EdgeAIControl\OR" -Port 9334`. `Start-EdgeAISession.ps1` takes the same `-ProfileName` (default `Default`). Check `edge://version` ("Profile path") if your machine numbers profiles differently. `powerbi bookmarks` reads the bookmarks of `--profile` / `EDGE_PROFILE`, else the profile Edge used last.
+**Which profile.** `Start-EdgeClone.ps1` clones `Default` unless you pass `-ProfileName`; on this machine `Default` is the personal profile and the OR work profile is `Profile 1`, so for Power BI, Teams or Outlook at OR run `.\scripts\Start-EdgeClone.ps1 -ProfileName "Profile 1" -CloneDir "$HOME\.edgeai\profiles\OR" -Port 9334`. `Start-EdgeAISession.ps1` takes the same `-ProfileName` (default `Default`). Check `edge://version` ("Profile path") if your machine numbers profiles differently. `powerbi bookmarks` reads the bookmarks of `--profile` / `EDGE_PROFILE`, else the profile Edge used last.
 
 **Layout notes.** Parsing uses the visual type class (`visual-pivotTable`, `visual-slicer`, ...) and ARIA roles, not generated class names, and the app navigation pane (`app-navigation-list`). Reports opened from their workspace list their pages in a `Pages` tab list; both layouts are supported by `pages` and `read`. MCP tools: `powerbi_bookmarks`, `powerbi_open`, `powerbi_pages`, `powerbi_read`, `powerbi_fields`, `powerbi_slicers`, `powerbi_slicer`, `powerbi_drill`. The Edge monitor extension cannot run these commands.
 
