@@ -72,6 +72,7 @@ type MailRow struct {
 	Unread      bool   `json:"unread,omitempty"`
 	Attachments bool   `json:"attachments,omitempty"`
 	Flagged     bool   `json:"flagged,omitempty"`
+	Folder      string `json:"folder,omitempty"` // search results: the folder the message lives in (Outlook's row tag)
 	Selected    bool   `json:"selected,omitempty"`
 }
 
@@ -383,11 +384,37 @@ func parseMailTime(s string) time.Time {
 // mailCollect loads rows from the top of the list, scrolling for more, until it
 // has want rows that pass the filters, the list ends, or since is passed
 // (the list is newest first).
-func (b *Browser) mailCollect(sid string, want int, unreadOnly bool, since time.Time, deadline time.Time) ([]MailRow, string, error) {
+func (b *Browser) mailCollect(sid string, want int, unreadOnly bool, since time.Time, deadline time.Time, keep ...func(MailRow) bool) ([]MailRow, string, error) {
 	if err := b.mailCall(sid, "listTop()", nil); err != nil {
 		return nil, "", err
 	}
 	b.tick(sid, 500*time.Millisecond)
+	// Large reads: first scroll to the end with short waits so Outlook loads every page of
+	// the list, then walk back from the top; the data is already loaded, so the read pass
+	// needs far shorter waits than scrolling and reading one page at a time.
+	wait := 800 * time.Millisecond
+	if want > 60 {
+		for stale, last := 0, -1; stale < 4 && time.Now().Before(deadline); {
+			var g struct{ OK, Moved bool }
+			if err := b.mailCall(sid, "growList()", &g); err != nil || !g.OK {
+				break
+			}
+			b.tick(sid, 250*time.Millisecond)
+			var n int
+			// the list is virtualised: its scroll height grows as pages load
+			_ = b.eval(sid, "(function(){var o=document.querySelector('[role=option][data-convid]');var e=o;while(e&&e.scrollHeight<=e.clientHeight+2){e=e.parentElement}return e?e.scrollHeight:0})()", &n)
+			if n == last {
+				stale++
+			} else {
+				stale, last = 0, n
+			}
+		}
+		if err := b.mailCall(sid, "listTop()", nil); err != nil {
+			return nil, "", err
+		}
+		b.tick(sid, 500*time.Millisecond)
+		wait = 300 * time.Millisecond
+	}
 	seen := map[string]bool{}
 	out := []MailRow{}
 	pos, stale := 0, 0
@@ -414,6 +441,9 @@ func (b *Browser) mailCollect(sid string, want int, unreadOnly bool, since time.
 			if unreadOnly && !r.Unread {
 				continue
 			}
+			if len(keep) > 0 && !keep[0](r) {
+				continue
+			}
 			out = append(out, r)
 			if len(out) >= want {
 				return out, "", nil
@@ -426,7 +456,7 @@ func (b *Browser) mailCollect(sid string, want int, unreadOnly bool, since time.
 		if err := b.mailCall(sid, "growList()", &g); err != nil {
 			return out, "", err
 		}
-		b.tick(sid, 800*time.Millisecond)
+		b.tick(sid, wait)
 		if added == 0 {
 			if stale++; stale >= 3 || !g.OK {
 				return out, "", nil // the end of the list
@@ -630,12 +660,18 @@ func (b *Browser) MailSearch(o MailOpts, query string) (map[string]any, error) {
 	if err := b.mailSettle(sid, 10*time.Second); err != nil {
 		return nil, err
 	}
-	rows, note, err := b.mailCollect(sid, o.Limit, o.Unread, o.Since, time.Now().Add(mailBudget))
+	// Outlook searches ALL folders by default. Restrict it to the open folder, and refuse
+	// to return anything if that cannot be done.
+	if err := b.mailSearchCurrentFolder(sid); err != nil {
+		return nil, err
+	}
+	inFolder := func(r MailRow) bool { return r.Folder == "" || foldText(r.Folder) == foldText(folder) }
+	rows, note, err := b.mailCollect(sid, o.Limit, o.Unread, o.Since, time.Now().Add(mailBudget), inFolder)
 	if err != nil {
 		return nil, err
 	}
 	out := map[string]any{"account": MailFlavor(st.URL), "folder": folder, "query": query, "shown": len(rows), "messages": rows,
-		"scope": "the folder named above (Outlook searches the open folder); use --folder to search another",
+		"scope": "only the folder named above (the search scope is set to Current folder and each row's folder tag is checked); use --folder to search another",
 		"next":  "read one with `mail read <index|id>`; leave search with `mail list`"}
 	if len(rows) == 0 {
 		out["note"] = "no results in this folder"
@@ -787,4 +823,100 @@ func (b *Browser) mailEnsureMailbox(sid, mailbox string) error {
 		b.tick(sid, 250*time.Millisecond)
 	}
 	return nil
+}
+
+// mailSearchCurrentFolder sets the search scope to "Current folder" through the
+// filter panel (Outlook's default is "All folders"), re-runs the search, and
+// verifies the scope. It returns an error rather than leave a wider scope on.
+func (b *Browser) mailSearchCurrentFolder(sid string) error {
+	type scope struct {
+		Label, Value     string
+		HasButton        bool
+		HasSelect        bool
+		X, Y             float64
+	}
+	read := func() (scope, error) {
+		var s scope
+		err := b.mailCall(sid, "scopeInfo()", &s)
+		return s, err
+	}
+	s, err := read()
+	if err != nil {
+		return err
+	}
+	if !s.HasButton {
+		return errors.New("search scope: the search filter button was not found, so the scope cannot be limited to the folder")
+	}
+	closePanel := func() {
+		for i := 0; i < 3 && s.HasSelect; i++ {
+			_ = b.mouse(sid, s.X, s.Y, "left")
+			b.tick(sid, 500*time.Millisecond)
+			if n, e := read(); e == nil {
+				s = n
+			}
+		}
+	}
+	if scopeIsFolder(s.Label) {
+		closePanel()
+		return nil
+	}
+	_ = b.mailCall(sid, "blurActive()", nil) // a focused search box would show suggestions instead of the filter panel
+	if err := b.mouse(sid, s.X, s.Y, "left"); err != nil {
+		return err
+	}
+	for i := 0; i < 15 && !s.HasSelect; i++ {
+		b.tick(sid, 200*time.Millisecond)
+		if s, err = read(); err != nil {
+			return err
+		}
+	}
+	if !s.HasSelect {
+		b.mailCloseMenus(sid)
+		return errors.New("search scope: the filter panel did not open, so the scope cannot be limited to the folder")
+	}
+	var set struct {
+		OK          bool
+		Value, Text string
+	}
+	if err := b.mailCall(sid, "scopeSet("+jsArg("currentFolder")+")", &set); err != nil {
+		return err
+	}
+	if !set.OK {
+		b.mailCloseMenus(sid)
+		return errors.New("search scope: could not select \"Current folder\"")
+	}
+	var btn struct {
+		OK   bool
+		X, Y float64
+	}
+	if err := b.mailCall(sid, "panelSearchButton()", &btn); err != nil {
+		return err
+	}
+	if !btn.OK {
+		b.mailCloseMenus(sid)
+		return errors.New("search scope: the filter panel has no Search button")
+	}
+	if err := b.mouse(sid, btn.X, btn.Y, "left"); err != nil {
+		return err
+	}
+	b.tick(sid, 1000*time.Millisecond)
+	if err := b.mailSettle(sid, 15*time.Second); err != nil {
+		return err
+	}
+	if s, err = read(); err != nil {
+		return err
+	}
+	if !scopeIsFolder(s.Label) {
+		return fmt.Errorf("search scope: Outlook still reports %q; not returning results from a wider scope", s.Label)
+	}
+	closePanel() // the open panel covers the list header and ribbon
+	return nil
+}
+
+// scopeIsFolder reads the filter button's label ("Search filters, All folders, 0 other
+// filters applied"). Outlook names a folder scope by the folder ("..., Inbox, ...") or
+// "Current folder"; "All folders" and "Subfolders" are the wider scopes.
+func scopeIsFolder(label string) bool {
+	l := strings.ToLower(label)
+	return l != "" && !strings.Contains(l, "all folders") && !strings.Contains(l, "subfolders")
 }

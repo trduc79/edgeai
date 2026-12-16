@@ -341,6 +341,39 @@ const mailLib = `(() => {
       return { ok: true, x: b.left + Math.min(b.width / 2, 120), y: b.top + b.height / 2, folder };
     },
 
+    // Search scope: the filter button's label reads "Search filters, All folders, ..." or
+    // "..., Current folder, ...". The scope select exists only while the filter panel is open.
+    scopeInfo() {
+      const b = $('#filtersButtonId');
+      const s = $('#FoldersDropdown');
+      const r = b ? b.getBoundingClientRect() : null;
+      return { label: b ? (b.getAttribute('aria-label') || '') : '', hasButton: !!b, x: r ? r.left + r.width / 2 : 0, y: r ? r.top + r.height / 2 : 0,
+        hasSelect: !!s && s.offsetWidth > 0, value: s ? s.value : '' };
+    },
+
+    // Set the scope select (a plain native select) and report what it holds.
+    scopeSet(value) {
+      const s = $('#FoldersDropdown');
+      if (!s || !s.offsetWidth) return { ok: false };
+      s.value = value;
+      s.dispatchEvent(new Event('input', { bubbles: true }));
+      s.dispatchEvent(new Event('change', { bubbles: true }));
+      return { ok: s.value === value, value: s.value, text: s.options[s.selectedIndex] ? s.options[s.selectedIndex].text : '' };
+    },
+
+    // The "Search" button of the filter panel (next to the scope select).
+    panelSearchButton() {
+      const s = $('#FoldersDropdown');
+      let p = s;
+      for (let i = 0; p && i < 10; i++, p = p.parentElement) {
+        const b = $$('button', p).find(x => x.offsetWidth && clean(x.textContent) === 'Search');
+        if (b) { const r = b.getBoundingClientRect(); return { ok: true, x: r.left + r.width / 2, y: r.top + r.height / 2 }; }
+      }
+      return { ok: false };
+    },
+
+    blurActive() { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); return true; },
+
     // The inline name box that "Create new folder" opens inside the folder pane.
     treeInput() {
       const t = tree();
@@ -460,7 +493,17 @@ const mailLib = `(() => {
       return bail('the move was not confirmed: the message is still in the list');
     },
 
-    rows() { return $$('[role=option][data-convid]', rowsBox() || document.body).map(parseRow); },
+    // Rows; in search results Outlook tags each row with the folder it lives in (a chip
+    // with the folder name), which is added as folder when it can be found.
+    rows() {
+      const names = new Set(folderItems().map(f => norm(f.name)));
+      return $$('[role=option][data-convid]', rowsBox() || document.body).map(o => {
+        const r = parseRow(o);
+        const chip = $$('span, div, button', o).filter(e => e.children.length === 0 && names.has(norm(e.textContent))).pop();
+        if (chip) r.folder = clean(chip.textContent);
+        return r;
+      });
+    },
 
     // Cheap fingerprint of the list, to tell when it stopped changing.
     listSig() {
