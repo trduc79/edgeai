@@ -46,6 +46,8 @@ type Request struct {
 	// mail
 	Folder    string `json:"folder,omitempty"`    // mail: folder to open first (index, id, name, Parent/Child)
 	Unread    bool   `json:"unread,omitempty"`    // mail list/search: only unread messages
+	Mailbox   string `json:"mailbox,omitempty"`   // mail: mailbox (email) whose folder section to open; default the first below Favorites
+	Parent    string `json:"parent,omitempty"`    // mail mkfolder: parent folder (empty = top level)
 	All       bool   `json:"all,omitempty"`       // mail folders: expand collapsed folders first
 	To        string `json:"to,omitempty"`        // mail move: destination folder
 	ToMailbox string `json:"toMailbox,omitempty"` // mail move: destination mailbox (when the folder name is in several)
@@ -260,7 +262,7 @@ func runMail(b *browser.Browser, r Request) (any, error) {
 	default:
 		return nil, errors.New("--account must be work or personal")
 	}
-	o := browser.MailOpts{Tab: r.Tab, Account: r.Account, Limit: r.Limit, Since: since, Folder: r.Folder, Unread: r.Unread, All: r.All, Email: b.LoginEmail(r.Email, r.Profile)}
+	o := browser.MailOpts{Tab: r.Tab, Account: r.Account, Limit: r.Limit, Since: since, Folder: r.Folder, Unread: r.Unread, All: r.All, Mailbox: r.Mailbox, Email: b.LoginEmail(r.Email, r.Profile)}
 	sub, rest := arg(r, 0), ""
 	if len(r.Args) > 1 {
 		rest = strings.Join(r.Args[1:], " ")
@@ -285,10 +287,25 @@ func runMail(b *browser.Browser, r Request) (any, error) {
 		return th.Transcript(), nil
 	case "search":
 		return b.MailSearch(o, rest)
+	case "menu": // diagnostic: a message's context menu, read-only. `mail menu <message> | <submenu label>`
+		msg, sub, _ := strings.Cut(rest, "|")
+		return b.MailMenu(o, strings.TrimSpace(msg), strings.TrimSpace(sub))
+	case "foldermenu": // diagnostic: a folder's context menu, read-only. `mail foldermenu <folder>`; --to-mailbox ROOT = a mailbox header
+		return b.MailFolderMenu(o, rest, r.ToMailbox == "root")
 	case "move":
 		return b.MailMove(o, rest, browser.MailMoveOpts{To: r.To, Mailbox: r.ToMailbox, Confirm: r.Yes})
+	case "mkfolder": // create a folder or subfolder: mail mkfolder <name> [--parent X] [--to-mailbox Y] [--yes]
+		return b.MailMkfolder(o, browser.MailMkfolderOpts{Name: rest, Parent: r.Parent, Mailbox: r.ToMailbox, Confirm: r.Yes})
+	case "markread":
+		return b.MailMark(o, rest, true, browser.MailActOpts{Confirm: r.Yes})
+	case "markunread":
+		return b.MailMark(o, rest, false, browser.MailActOpts{Confirm: r.Yes})
+	case "flag":
+		return b.MailFlag(o, rest, true, browser.MailActOpts{Confirm: r.Yes})
+	case "unflag":
+		return b.MailFlag(o, rest, false, browser.MailActOpts{Confirm: r.Yes})
 	}
-	return nil, fmt.Errorf("mail: unknown subcommand %q (status, open, folders, list, read, search, move)", sub)
+	return nil, fmt.Errorf("mail: unknown subcommand %q (status, open, folders, list, read, search, move, markread, markunread, flag, unflag)", sub)
 }
 
 // runPowerBI handles `powerbi <sub> [args]` (Power BI on the web helpers, read-only).

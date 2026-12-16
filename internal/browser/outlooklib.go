@@ -231,20 +231,6 @@ const mailLib = `(() => {
       return { el, key: stack.join('/'), lvl };
     }) : [];
   };
-  const flip = async (el, want) => {
-    const is = () => el.getAttribute('aria-expanded');
-    const cands = $$('[data-icon-name*=hevron], [class*=hevron], button, [role=button], svg', el).filter(x => !clean(x.textContent));
-    for (const c of cands.slice(0, 3)) {
-      c.click();
-      for (let i = 0; i < 6 && is() !== want; i++) await sleep(100);
-      if (is() === want) return true;
-    }
-    el.focus();
-    el.dispatchEvent(new KeyboardEvent('keydown', { key: want === 'true' ? 'ArrowRight' : 'ArrowLeft', bubbles: true }));
-    for (let i = 0; i < 6 && is() !== want; i++) await sleep(100);
-    return is() === want;
-  };
-
   return {
     state() {
       const t = tree();
@@ -261,33 +247,17 @@ const mailLib = `(() => {
 
     folders() { return folderItems().map(strip); },
 
-    // Expand every collapsed mailbox and folder in the pane, deepest levels included
-    // (each round reveals the children, which may be collapsed too). Returns the keys
-    // of what it expanded, so collapse() can put the pane back as the user had it.
-    // It clicks the chevron, never the folder (that would open it).
-    async expandAll() {
-      const done = [], stuck = new Set();
-      for (let round = 0; round < 8; round++) {
-        const todo = keyed().filter(x => x.el.getAttribute('aria-expanded') === 'false' && !stuck.has(x.key));
-        if (!todo.length) break;
-        for (const x of todo) {
-          if (await flip(x.el, 'true')) done.push(x.key); else stuck.add(x.key);
-          await sleep(250);
-        }
-        await sleep(400);
-      }
-      return { expanded: done, stuck: [...stuck] };
-    },
-
-    // Collapse again what expandAll opened (deepest first).
-    async collapse(keys) {
-      let n = 0;
-      for (const key of [...keys].reverse()) {
-        const x = keyed().find(y => y.key === key);
-        if (x && x.el.getAttribute('aria-expanded') === 'true' && await flip(x.el, 'false')) n++;
-        await sleep(150);
-      }
-      return { collapsed: n };
+    // Every entry of the folder pane with its open/closed state and where its chevron is, so
+    // Go can click it with a real mouse (Outlook ignores synthetic clicks there). key is the
+    // path of names from the mailbox header down.
+    paneItems() {
+      return keyed().map(({ el, key, lvl }) => {
+        const btn = $$('button', el).find(x => x.offsetWidth && x.offsetHeight);
+        const r = (btn || el).getBoundingClientRect();
+        const fav = el.id === 'favoritesRoot' || el.getAttribute('data-folder-name') === 'favorites';
+        return { key, lvl, title: el.getAttribute('title') || '', expanded: el.getAttribute('aria-expanded'), fav,
+          has: !!btn, x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      });
     },
 
     // spec: {index} or {text}, optional {mailbox}. Match order for text: id, name, path, name prefix, name substring.
@@ -301,6 +271,120 @@ const mailLib = `(() => {
         if (pick.el.getAttribute('aria-selected') === 'true') break;
       }
       return { ok: true, folder: strip(pick) };
+    },
+
+    // Where to aim a real (trusted) mouse event at a list row, without opening it.
+    async rowPoint(id) {
+      const o = await findRow(id);
+      if (!o) return { ok: false, error: 'that message is no longer in the list' };
+      o.scrollIntoView({ block: 'nearest' });
+      await sleep(150);
+      const r = o.getBoundingClientRect();
+      return { ok: true, x: r.left + r.width * 0.6, y: r.top + r.height / 2, row: parseRow(o) };
+    },
+
+    // The select-checkbox of a list row (selecting does not open the message), after the
+    // row was hovered: its {x, y} and whether it is ticked.
+    rowCheck(id) {
+      const o = $$('[role=option][data-convid]').find(r => r.getAttribute('data-convid') === id);
+      if (!o) return { ok: false, error: 'that message is no longer in the list' };
+      const cb = $('[role=checkbox]', o);
+      if (!cb) return { ok: false, error: 'the row has no select checkbox' };
+      const r = cb.getBoundingClientRect();
+      return { ok: r.width > 0, x: r.left + r.width / 2, y: r.top + r.height / 2, checked: cb.getAttribute('aria-checked') === 'true' };
+    },
+
+    // The quick-action buttons of a row (read/unread, flag, pin, delete); they are only
+    // laid out while the mouse is over the row.
+    rowButtons(id) {
+      const o = $$('[role=option][data-convid]').find(r => r.getAttribute('data-convid') === id);
+      if (!o) return { ok: false, error: 'that message is no longer in the list' };
+      return { ok: true, buttons: $$('button', o).map(b => {
+        const r = b.getBoundingClientRect();
+        return { label: clean(b.getAttribute('aria-label') || b.textContent), shown: r.width > 0 && r.height > 0, x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      }) };
+    },
+
+    // Ids of the rows that are ticked.
+    checkedRows() {
+      return $$('[role=option][data-convid]').filter(o => { const c = $('[role=checkbox]', o); return c && c.getAttribute('aria-checked') === 'true'; })
+        .map(o => o.getAttribute('data-convid'));
+    },
+
+    // A ribbon (toolbar) button whose label matches src (a regex source, case-insensitive).
+    ribbon(src) {
+      const re = new RegExp(src, 'i');
+      const lab = e => clean(e.getAttribute('aria-label') || e.textContent);
+      const b = $$('[role=toolbar] button, [role=tabpanel] button').find(e => e.offsetWidth && re.test(lab(e)));
+      if (!b) return { ok: false };
+      const r = b.getBoundingClientRect();
+      return { ok: true, label: lab(b), x: r.left + r.width / 2, y: r.top + r.height / 2,
+        disabled: b.disabled || b.getAttribute('aria-disabled') === 'true' };
+    },
+
+    // Screen position of a folder-pane entry. spec: {index} | {text} (+{mailbox}) for a folder,
+    // {root} (words of the mailbox name) for a mailbox header.
+    folderPoint(spec) {
+      let el = null, folder = {};
+      if (spec.root !== undefined) {
+        const q = norm(spec.root);
+        const t = tree();
+        el = t && $$('[role=treeitem][aria-level="1"]', t).find(i => norm(i.getAttribute('title') || i.textContent).includes(q)) || null;
+        if (!el) return { ok: false, error: 'no mailbox header matches "' + spec.root + '"' };
+      } else {
+        const r = pickFolder(spec);
+        if (!r.ok) return { ok: false, error: r.error, candidates: r.candidates };
+        el = r.pick.el; folder = strip(r.pick);
+      }
+      el.scrollIntoView({ block: 'nearest' });
+      const b = el.getBoundingClientRect();
+      return { ok: true, x: b.left + Math.min(b.width / 2, 120), y: b.top + b.height / 2, folder };
+    },
+
+    // The inline name box that "Create new folder" opens inside the folder pane.
+    treeInput() {
+      const t = tree();
+      const i = t && $$('input', t).find(e => e.offsetWidth && e.offsetHeight);
+      if (!i) return { ok: false };
+      const r = i.getBoundingClientRect();
+      return { ok: true, x: r.left + Math.min(r.width / 2, 80), y: r.top + r.height / 2 };
+    },
+    treeInputValue() { const t = tree(); const i = t && $$('input', t).find(e => e.offsetWidth); return { value: i ? i.value : '' }; },
+
+    // The focused element and any visible text inputs (the inline "new folder" box).
+    focusInfo() {
+      const a = document.activeElement;
+      const vis = e => e.offsetWidth && e.offsetHeight;
+      const pos = e => { const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; };
+      return {
+        active: a ? { tag: a.tagName, label: a.getAttribute('aria-label') || '', value: a.value || '', role: a.getAttribute('role') || '', inTree: !!a.closest('[role=tree]') } : null,
+        inputs: $$('input, [contenteditable=true]').filter(vis).filter(e => e.id !== 'topSearchInput').map(e => ({ tag: e.tagName, label: e.getAttribute('aria-label') || e.placeholder || '', value: e.value || '', inTree: !!e.closest('[role=tree]'), ...pos(e) })),
+        dialog: this.dialog(),
+      };
+    },
+
+    // What a dialog or popup currently shows: its title, inputs, buttons and list entries.
+    dialog() {
+      const vis = e => e.offsetWidth && e.offsetHeight && getComputedStyle(e).visibility !== 'hidden';
+      const lab = e => clean(e.getAttribute('aria-label') || e.textContent).slice(0, 60);
+      const d = $$('[role=dialog], [role=alertdialog]').filter(vis).pop();
+      if (!d) return { ok: false };
+      const pos = e => { const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; };
+      return { ok: true, title: lab(d),
+        inputs: $$('input, textarea, [contenteditable=true]', d).filter(vis).map(e => ({ label: e.getAttribute('aria-label') || e.placeholder || '', value: e.value || '', ...pos(e) })),
+        buttons: $$('button', d).filter(vis).map(e => ({ label: lab(e), disabled: e.disabled || e.getAttribute('aria-disabled') === 'true', ...pos(e) })),
+        entries: $$('[role=treeitem], [role=option], [role=listitem], [role=row]', d).filter(vis).map(e => ({ label: lab(e), role: e.getAttribute('role'), selected: e.getAttribute('aria-selected') === 'true', ...pos(e) })).slice(0, 60) };
+    },
+
+    // Visible menu items (any open menu or submenu) with their screen position.
+    menuItems() {
+      const lab = e => clean(e.getAttribute('aria-label') || e.textContent).slice(0, 80);
+      return $$('[role=menuitem], [role=menuitemcheckbox], [role=menuitemradio]').filter(e => e.offsetWidth && e.offsetHeight && getComputedStyle(e).visibility !== 'hidden').map(e => {
+        const r = e.getBoundingClientRect();
+        return { label: lab(e), role: e.getAttribute('role'), x: r.left + r.width / 2, y: r.top + r.height / 2,
+          popup: !!e.getAttribute('aria-haspopup') || e.getAttribute('aria-expanded') !== null,
+          disabled: e.getAttribute('aria-disabled') === 'true', checked: e.getAttribute('aria-checked') === 'true' };
+      });
     },
 
     // Resolve a folder without opening it (the move destination).

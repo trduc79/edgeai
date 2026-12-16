@@ -219,22 +219,23 @@ func tools(run cmds.Runner, allowEval bool) []tool {
 				"account": pAccount, "tab": pTab}, "text"),
 			teams("find", func(a args, r *cmds.Request) { withArg("text")(a, r); r.Chats = int(a.num("chats", 0)) })},
 	)
+	pMailbox := desc(pStr, "Words from the mailbox (email address) whose folder section to open when it is collapsed. Default: the first mailbox below Favorites.")
 	pMailAccount := desc(pStr, `"work" (outlook.cloud.microsoft, outlook.office.com) or "personal" (outlook.live.com). Only needed when both are open.`)
 	pFolder := desc(pStr, `Folder to open first: index from mail_folders, or a name such as "Inbox", "Sent Items" or "Parent/Child". Omit for the open folder.`)
 	mail := func(sub string, build func(a args, r *cmds.Request)) func(a args) (any, error) {
 		return do(func(a args) cmds.Request {
-			r := cmds.Request{Cmd: "mail", Args: []string{sub}, Account: a.str("account"), Folder: a.str("folder"),
+			r := cmds.Request{Cmd: "mail", Args: []string{sub}, Account: a.str("account"), Folder: a.str("folder"), Mailbox: a.str("mailbox"),
 				Since: a.str("since"), Limit: int(a.num("limit", 0)), Unread: a.boolean("unread")}
 			build(a, &r)
 			return r
 		})
 	}
 	pMailList := map[string]any{"folder": pFolder, "limit": desc(pNum, "Max messages (default 25)"), "unread": desc(pBool, "Only unread messages"),
-		"since": desc(pStr, "Only messages since: 2025-01-31 or an age like 7d, 12h, 2w"), "account": pMailAccount, "tab": pTab}
+		"since": desc(pStr, "Only messages since: 2025-01-31 or an age like 7d, 12h, 2w"), "account": pMailAccount, "mailbox": pMailbox, "tab": pTab}
 	ts = append(ts,
 		tool{"mail_folders", "Outlook on the web: list the folder pane (index, name, path, item and unread counts). " +
 			"Works on outlook.cloud.microsoft/mail (work) or outlook.live.com/mail (personal) open in a tab. Read-only.",
-			schema(map[string]any{"filter": desc(pStr, "Only folders whose path contains this"), "all": desc(pBool, "Expand collapsed mailboxes and folders first so every folder is listed (they are collapsed again afterwards)"), "account": pMailAccount, "tab": pTab}),
+			schema(map[string]any{"filter": desc(pStr, "Only folders whose path contains this"), "all": desc(pBool, "Expand collapsed mailboxes and folders first so every folder is listed (they are collapsed again afterwards)"), "account": pMailAccount, "mailbox": pMailbox, "tab": pTab}),
 			mail("folders", func(a args, r *cmds.Request) {
 				r.All = a.boolean("all")
 				if v := a.str("filter"); v != "" {
@@ -263,7 +264,41 @@ func tools(run cmds.Runner, allowEval bool) []tool {
 				return m
 			}(), "query"),
 			mail("search", func(a args, r *cmds.Request) { r.Args = append(r.Args, a.str("query")) })},
-		tool{"mail_move", "Outlook on the web: move ONE message to a folder of this or another mailbox in the folder pane. This changes the user's mailbox: " +
+		tool{"mail_create_folder", "Outlook on the web: create a folder, or a subfolder with `parent`. It first expands and lists every folder and REFUSES when the name already exists anywhere in that mailbox. " +
+			"This changes the user's mailbox: call it first WITHOUT confirm (checks the name, creates nothing), show the result to the user, and only call again with confirm=true after they agree. " +
+			"There is no rename or delete, by design.",
+			schema(map[string]any{"name": desc(pStr, "Name of the new folder"), "parent": desc(pStr, "Parent folder (index, name or Parent/Child from mail_folders). Omit for the top level of the mailbox"),
+				"toMailbox": desc(pStr, "Words from the mailbox name when the pane shows several mailboxes"),
+				"confirm": desc(pBool, "true = really create it. Omit or false = check only"), "account": pMailAccount, "tab": pTab}, "name"),
+			mail("mkfolder", func(a args, r *cmds.Request) {
+				r.Args = append(r.Args, a.str("name"))
+				r.Parent, r.ToMailbox, r.Yes = a.str("parent"), a.str("toMailbox"), a.boolean("confirm")
+			})},
+		tool{"mail_mark","Outlook on the web: mark ONE message read or unread without opening it. This changes the user's mailbox: " +
+			"call it first WITHOUT confirm (preview), show that to the user, and only call again with confirm=true after they agree. Refuses the Drafts folder.",
+			schema(map[string]any{"message": desc(pStr, "Index or id from mail_list, or words from the sender or subject"),
+				"state": desc(pStr, `"read" or "unread"`), "folder": pFolder, "confirm": desc(pBool, "true = really change it. Omit or false = preview only"),
+				"account": pMailAccount, "tab": pTab}, "message", "state"),
+			func(a args) (any, error) {
+				sub := map[string]string{"read": "markread", "unread": "markunread"}[a.str("state")]
+				if sub == "" {
+					return nil, fmt.Errorf(`state must be "read" or "unread"`)
+				}
+				return mail(sub, func(a args, r *cmds.Request) { r.Args = append(r.Args, a.str("message")); r.Yes = a.boolean("confirm") })(a)
+			}},
+		tool{"mail_flag", "Outlook on the web: flag or unflag ONE message without opening it. This changes the user's mailbox: " +
+			"call it first WITHOUT confirm (preview), show that to the user, and only call again with confirm=true after they agree. Refuses the Drafts folder.",
+			schema(map[string]any{"message": desc(pStr, "Index or id from mail_list, or words from the sender or subject"),
+				"flag": desc(pBool, "true (default) = flag it, false = remove the flag"), "folder": pFolder,
+				"confirm": desc(pBool, "true = really change it. Omit or false = preview only"), "account": pMailAccount, "tab": pTab}, "message"),
+			func(a args) (any, error) {
+				sub := "flag"
+				if v, ok := a["flag"].(bool); ok && !v {
+					sub = "unflag"
+				}
+				return mail(sub, func(a args, r *cmds.Request) { r.Args = append(r.Args, a.str("message")); r.Yes = a.boolean("confirm") })(a)
+			}},
+		tool{"mail_move","Outlook on the web: move ONE message to a folder of this or another mailbox in the folder pane. This changes the user's mailbox: " +
 			"call it first WITHOUT confirm (preview: shows the message and destination, moves nothing), show that to the user, and only call again with confirm=true after they agree.",
 			schema(map[string]any{"message": desc(pStr, "Index or id from mail_list, or words from the sender or subject"),
 				"to":        desc(pStr, `Destination folder: index from mail_folders, a name, or "Parent/Child"`),

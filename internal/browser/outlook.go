@@ -142,6 +142,7 @@ type MailOpts struct {
 	Folder  string // folder to open first: index, id, name or Parent/Child
 	Unread  bool   // list/search: only unread messages
 	All     bool   // folders: expand collapsed mailboxes and folders first
+	Mailbox string // words from the mailbox (email) whose section to open; default: the first one below Favorites
 	Email   string // work account to pick on Microsoft's "Pick an account" screen (EDGE_LOGIN_EMAIL)
 }
 
@@ -197,6 +198,7 @@ func (b *Browser) mailTab(o MailOpts) (sid, id string, st mailState, err error) 
 	for {
 		err = b.mailCall(sid, "state()", &st)
 		if err == nil && st.SignedIn {
+			err = b.mailEnsureMailbox(sid, o.Mailbox)
 			return
 		}
 		if err == nil {
@@ -254,19 +256,11 @@ func (b *Browser) MailFolders(o MailOpts, filter string) (map[string]any, error)
 	if err != nil {
 		return nil, err
 	}
-	var ex struct {
-		Expanded, Stuck []string
-	}
+	var ex paneExpansion
 	if o.All {
 		// Expand what is collapsed, read, and put the pane back as it was.
-		if err := b.mailCall(sid, "expandAll()", &ex); err != nil {
-			return nil, err
-		}
-		defer func() {
-			if len(ex.Expanded) > 0 {
-				_ = b.mailCall(sid, "collapse("+jsArg(ex.Expanded)+")", nil)
-			}
-		}()
+		ex = b.mailExpandAll(sid)
+		defer b.mailCollapse(sid, ex.Expanded)
 	}
 	var fs []MailFolder
 	if err := b.mailCall(sid, "folders()", &fs); err != nil {
@@ -748,4 +742,49 @@ func (b *Browser) MailMove(o MailOpts, spec string, m MailMoveOpts) (map[string]
 	}
 	out["moved"] = true
 	return out, nil
+}
+
+// mailEnsureMailbox opens the mailbox section of the folder pane when it is
+// collapsed (then no folder shows). With no mailbox given it takes the first
+// section below Favorites. The section is left open: every later step needs it.
+func (b *Browser) mailEnsureMailbox(sid, mailbox string) error {
+	items, err := b.mailPaneItems(sid)
+	if err != nil {
+		return err
+	}
+	var heads []paneItem
+	for _, it := range items {
+		if it.Lvl == 1 && !it.Fav && it.Expanded != "" {
+			heads = append(heads, it)
+		}
+	}
+	if len(heads) == 0 {
+		return nil
+	}
+	pick := heads[0]
+	if mailbox != "" {
+		found := false
+		var names []string
+		for _, h := range heads {
+			names = append(names, h.Title)
+			if strings.Contains(foldText(h.Title), foldText(mailbox)) {
+				pick, found = h, true
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("no mailbox section matches %q (the pane has: %s)", mailbox, strings.Join(names, ", "))
+		}
+	}
+	if pick.Expanded == "false" && !b.mailPaneToggle(sid, pick.Key, "true") {
+		return fmt.Errorf("the mailbox section %q is collapsed and did not open", pick.Title)
+	}
+	for i := 0; i < 20; i++ { // wait for its folders to be drawn
+		var fs []MailFolder
+		if b.mailCall(sid, "folders()", &fs) == nil && len(fs) > 0 {
+			break
+		}
+		b.tick(sid, 250*time.Millisecond)
+	}
+	return nil
 }

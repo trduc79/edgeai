@@ -67,7 +67,7 @@ func TestMailLibShape(t *testing.T) {
 	if !strings.HasPrefix(mailLib, "(() => {") || !strings.HasSuffix(mailLib, "})()") {
 		t.Fatal("mailLib must be an arrow-function expression evaluated immediately")
 	}
-	for _, m := range []string{"state()", "folders()", "openFolder(", "rows()", "listSig()", "listTop()", "growList()", "openRow(", "message()", "searchState()", "exitSearch()", "resolveFolder(", "describeRow(", "moveRow(", "expandAll(", "collapse("} {
+	for _, m := range []string{"state()", "folders()", "openFolder(", "rows()", "listSig()", "listTop()", "growList()", "openRow(", "message()", "searchState()", "exitSearch()", "resolveFolder(", "describeRow(", "moveRow(", "paneItems("} {
 		if !strings.Contains(mailLib, strings.TrimSuffix(strings.TrimSuffix(m, "()"), "(")+"(") {
 			t.Errorf("mailLib lacks method %s", m)
 		}

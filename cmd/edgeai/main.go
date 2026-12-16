@@ -73,7 +73,8 @@ Microsoft Teams (personal teams.live.com/v2, work teams.cloud.microsoft), read-o
   --account personal|work picks the Teams tab when both are open.
 
 Outlook mail on the web (outlook.cloud.microsoft/mail; never sends or deletes; "move" is the only change and needs --yes):
-  mail [status]               which Outlook tab is used, signed in, open folder
+  mail [status]               which Outlook tab is used, signed in, open folder. Every mail command opens a
+                              collapsed mailbox section first: --mailbox <email words>, else the first below Favorites
   mail open [work|personal]   open an Outlook tab (work = outlook.cloud.microsoft, personal = outlook.live.com)
   mail folders [filter]       folder pane: index, name, path, items, unread (--all expands collapsed
                               mailboxes and folders first, then collapses them again)
@@ -83,6 +84,14 @@ Outlook mail on the web (outlook.cloud.microsoft/mail; never sends or deletes; "
                               Opening an unread message can mark it read, per your Outlook setting
   mail search <query>         Outlook's search box in the open folder (--folder X; from:, subject:,
                               hasattachments:yes work); same options as list
+  mail markread|markunread <index|id|text> [--folder source] [--yes]
+  mail flag|unflag <index|id|text> [--folder source] [--yes]
+                              change one message without opening it (row buttons). Without --yes they
+                              only preview. Not in the Drafts folder
+  mail mkfolder <name> [--parent X] [--to-mailbox Y] [--yes]
+                              create a folder (top level, or a subfolder of --parent). It expands and lists
+                              every folder first and refuses a name that already exists in the mailbox.
+                              Without --yes it only checks. There is no rename or delete
   mail move <index|id|text> --to <folder> [--to-mailbox X] [--folder source] [--yes]
                               move one message to a folder of this or another mailbox (names from
                               "mail folders"). Without --yes it only previews: nothing is moved
@@ -180,6 +189,8 @@ func main() {
 	toMailbox := fs.String("to-mailbox", "", "")
 	yes := fs.Bool("yes", false, "")
 	all := fs.Bool("all", false, "")
+	parent := fs.String("parent", "", "")
+	mailbox := fs.String("mailbox", "", "")
 	report := fs.String("report", "", "")
 	loginEmail := fs.String("login-email", "", "")
 
@@ -312,7 +323,7 @@ func main() {
 	req := cmds.Request{Cmd: cmd, Args: rest, Tab: *tab, Force: *force, Submit: *submit, Append: *appendText,
 		Full: *full, Main: *mainOnly, Selector: *selector, Max: *maxChars, Limit: *limit, Chars: *chars, OnDialog: *onDialog,
 		Account: *account, Since: *since, Pages: *pages, Kind: *kind, Chats: *nChats, JSON: *asJSON, Thread: *thread,
-		Profile: *profile, NewTab: *newTab, Folder: *folder, Unread: *unread, Report: *report, Email: *loginEmail, To: *moveTo, ToMailbox: *toMailbox, Yes: *yes, All: *all}
+		Profile: *profile, NewTab: *newTab, Folder: *folder, Unread: *unread, Report: *report, Email: *loginEmail, To: *moveTo, ToMailbox: *toMailbox, Yes: *yes, All: *all, Parent: *parent, Mailbox: *mailbox}
 	switch cmd {
 	case "eval":
 		if *file != "" {
