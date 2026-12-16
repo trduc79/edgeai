@@ -38,7 +38,7 @@ html,body{height:100%;overflow:hidden}body{display:flex;flex-direction:column}
 header{flex:none;position:static}
 main{flex:1;min-height:0;max-width:none;margin:0;padding:12px 16px;display:flex;overflow:hidden}
 main>section{flex:1;min-height:0;min-width:0;display:flex}
-.hide{display:none!important}
+.hide{display:none!important}.combo{position:relative}.combo input{width:130px}.dd{position:absolute;z-index:20;left:0;top:100%;margin-top:2px;min-width:300px;max-height:260px;overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:6px;box-shadow:0 6px 18px rgba(0,0,0,.25)}.dd .opt{padding:5px 10px;cursor:pointer;white-space:nowrap}.dd .opt.on{background:var(--acc);color:#fff}.dd .opt.on .mut{color:#e8eeff}.dd .none{padding:6px 10px;color:var(--mut)}
 .card{margin:0;min-height:0;min-width:0;display:flex;flex-direction:column}
 .cols,.split{flex:1;min-height:0;display:grid;gap:12px;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);grid-template-rows:minmax(0,1fr);align-items:stretch}
 .col{display:flex;flex-direction:column;gap:12px;min-height:0;min-width:0}
@@ -95,10 +95,10 @@ main>section{flex:1;min-height:0;min-width:0;display:flex}
   </div>
   <div class="col">
    <div class="card"><h2>Command</h2>
-    <div class="row"><select id="pg-cmd"></select><input id="pg-args" size="34" placeholder="arguments, e.g. https://example.com"></div>
+    <div class="row"><div class="combo"><input id="pg-cmd" autocomplete="off" spellcheck="false" placeholder="command" role="combobox" aria-expanded="false"><div class="dd hide" id="pg-dd" role="listbox"></div></div><input id="pg-args" size="34" placeholder="arguments, e.g. https://example.com" style="flex:1;min-width:160px"><button class="b p" id="pg-run">Run</button></div>
     <div class="row"><label>tab <input id="pg-tab" size="6" placeholder="selected"></label><label>limit <input id="pg-limit" size="4"></label>
      <label><input type="checkbox" id="pg-json"> json</label><label><input type="checkbox" id="pg-yes"> yes (apply changes)</label><label><input type="checkbox" id="pg-force"> force</label></div>
-    <div class="row"><button class="b p" id="pg-run">Run</button><span class="mut" id="pg-hint"></span><span style="flex:1"></span><b>Quick:</b><button class="b" data-q="tabs">tabs</button><button class="b" data-q="snapshot">snapshot</button><button class="b" data-q="text">text</button><button class="b" data-q="screenshot">screenshot</button><button class="b" data-q="back">back</button></div>
+    <div class="row"><span class="mut" id="pg-hint"></span><span style="flex:1"></span><b>Quick:</b><button class="b" data-q="tabs">tabs</button><button class="b" data-q="snapshot">snapshot</button><button class="b" data-q="text">text</button><button class="b" data-q="screenshot">screenshot</button><button class="b" data-q="back">back</button></div>
    </div>
    <div class="card fill"><h2>Screen <span class="mut" id="sc-info"></span></h2>
     <div class="row"><button class="b p" id="sc-live"><span class="live" id="sc-dot"></span><span id="sc-live-t">Start live</span></button>
@@ -187,8 +187,26 @@ async function purge(f){if(!confirm(f==='all'?'Purge the whole Power BI cache? T
 $('#cache-reload').onclick=loadCache;$('#cache-all').onclick=()=>purge('all');$('#cache-purge').onclick=()=>purge(cacheSel);$('#cache-close').onclick=()=>{cacheSel='';showPreview(false);loadCache()};
 
 const cmds={tabs:'list tabs',select:'<tab> make it the default',open:'[url] new tab',close:'[tab]',goto:'<url>',back:'',snapshot:'[limit] headings and interactive elements',text:'visible text',query:'<css> [attr...]',click:'<ref | text=… | css>',type:'<target> <text>',press:'<key> e.g. Enter',scroll:'[dy]',wait:'<target> [ms]',dialog:'accept|dismiss [text]',screenshot:'',status:'',bookmarks:'[query]',teams:'[chats|read|search …]',mail:'[folders|list|read …]',powerbi:'[pages|read|slicers|bookmarks …]'};
-$('#pg-cmd').replaceChildren(...Object.keys(cmds).map(c=>el('option',{value:c},c)));
-$('#pg-cmd').onchange=()=>$('#pg-hint').textContent=cmds[$('#pg-cmd').value];$('#pg-cmd').onchange();
+// searchable command picker: type to narrow the (alphabetical) list, arrows and Enter to choose
+const cmdNames=Object.keys(cmds).sort((a,b)=>a.localeCompare(b)),cmdIn=$('#pg-cmd'),dd=$('#pg-dd');let ddHi=0,ddList=[],ddOpen=false,curCmd='tabs';
+const ddFilter=typed=>{const q=typed?cmdIn.value.trim().toLowerCase():'';return cmdNames.filter(n=>n.includes(q))};
+function ddRender(){dd.replaceChildren(...(ddList.length?ddList.map((n,i)=>el('div',{class:'opt'+(i===ddHi?' on':''),role:'option',onmousedown:e=>{e.preventDefault();ddPick(n)}},el('b',{},n),' ',el('span',{class:'mut'},cmds[n]))):[el('div',{class:'none'},'no command matches')]));
+ const on=dd.querySelector('.on');if(on)on.scrollIntoView({block:'nearest'})}
+function ddShow(typed){ddList=ddFilter(typed);ddHi=Math.max(0,ddList.indexOf(curCmd));if(typed)ddHi=0;ddOpen=true;dd.classList.remove('hide');cmdIn.setAttribute('aria-expanded','true');ddRender()}
+function ddClose(){ddOpen=false;dd.classList.add('hide');cmdIn.setAttribute('aria-expanded','false')}
+function setCmd(n){curCmd=n;cmdIn.value=n;$('#pg-hint').textContent=cmds[n]}
+function ddPick(n){setCmd(n);ddClose();$('#pg-args').focus()}
+// the command to run: what is typed if it is one, else the first match, else the last valid choice
+const resolveCmd=()=>{const v=cmdIn.value.trim().toLowerCase();return cmds[v]!==undefined?v:(ddFilter(true)[0]||curCmd)};
+cmdIn.addEventListener('focus',()=>{cmdIn.select();ddShow(false)});
+cmdIn.addEventListener('click',()=>{if(!ddOpen)ddShow(false)});
+cmdIn.addEventListener('input',()=>ddShow(true));
+cmdIn.addEventListener('blur',()=>{ddClose();setCmd(resolveCmd())});
+cmdIn.addEventListener('keydown',e=>{
+ if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();if(!ddOpen)ddShow(false);else{ddHi=(ddHi+(e.key==='ArrowDown'?1:-1)+ddList.length)%Math.max(1,ddList.length);ddRender()}}
+ else if(e.key==='Enter'){e.preventDefault();ddPick(ddOpen&&ddList.length?ddList[ddHi]:resolveCmd())}
+ else if(e.key==='Escape'&&ddOpen){e.preventDefault();ddClose();setCmd(resolveCmd())}});
+setCmd('tabs');
 function split(s){const out=[];const re=/"([^"]*)"|(\S+)/g;let m;while(m=re.exec(s))out.push(m[1]!==undefined?m[1]:m[2]);return out}
 async function runCmd(cmd,args,extra={}){const t0=performance.now();$('#pg-out').textContent='Running '+cmd+'…';
  const req={cmd,args,tab:$('#pg-tab').value.trim(),limit:parseInt($('#pg-limit').value)||0,json:$('#pg-json').checked,yes:$('#pg-yes').checked,force:$('#pg-force').checked,...extra};
@@ -203,7 +221,7 @@ async function loadTabs(){if(!$('#pg-profile').value){table($('#pg-tablist'),['S
  table($('#pg-tablist'),['#','Title','',''],list.map(t=>el('tr',{class:t.selected?'sel':''},el('td',{},String(t.index)),el('td',{},(t.title||'(no title)')+' ',el('span',{class:'mut'},(t.url||'').slice(0,70)),t.busy?el('span',{class:'pill warn'},' busy: '+t.busy):''),
   el('td',{},el('button',{class:'b',onclick:async()=>{await runCmd('select',[String(t.index)]);loadTabs()}},'Select')),el('td',{},el('button',{class:'b',onclick:()=>{$('#pg-tab').value=t.index}},'Target')))))}
 $('#pg-tabs').onclick=loadTabs;$('#pg-profile').onchange=()=>{profile=$('#pg-profile').value;loadTabs()};
-$('#pg-run').onclick=async()=>{await runCmd($('#pg-cmd').value,split($('#pg-args').value));loadTabs()};
+$('#pg-run').onclick=async()=>{setCmd(resolveCmd());await runCmd(curCmd,split($('#pg-args').value));loadTabs()};
 $('#pg-args').addEventListener('keydown',e=>{if(e.key==='Enter')$('#pg-run').click()});
 document.querySelectorAll('[data-q]').forEach(b=>b.onclick=()=>runCmd(b.dataset.q,[]));
 function toggleFs(){const b=$('#sc-box');if(document.fullscreenElement)document.exitFullscreen();else if(b.requestFullscreen)b.requestFullscreen().catch(()=>{})}
