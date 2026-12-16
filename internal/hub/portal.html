@@ -20,7 +20,7 @@ button.b{cursor:pointer}button.b:hover{border-color:var(--acc)}button.p{backgrou
 pre{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:10px;overflow:auto;max-height:480px;margin:0;white-space:pre-wrap;word-break:break-word;font:12px/1.4 ui-monospace,Consolas,monospace}
 img.shot{max-width:100%;border:1px solid var(--line);border-radius:6px;margin-top:8px}
 .mut{color:var(--mut)}.hide{display:none}.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}@media(max-width:900px){.grid2{grid-template-columns:1fr}}
-#tree{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px 10px;overflow:auto;max-height:560px;font:12.5px/1.5 ui-monospace,Consolas,monospace}
+#tree{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px 10px;overflow:auto;max-height:calc(100vh - 340px);min-height:200px;font:12.5px/1.5 ui-monospace,Consolas,monospace}
 .jh{white-space:pre-wrap;word-break:break-word}.jh.c{cursor:pointer}.jh.c:hover{background:color-mix(in srgb,var(--acc) 8%,transparent)}
 .jc{margin-left:16px;border-left:1px dashed var(--line);padding-left:8px}.jt{display:inline-block;width:14px;color:var(--mut)}
 .jk{color:var(--acc)}.jx{color:var(--mut)}.jm{color:var(--mut)}
@@ -28,7 +28,7 @@ img.shot{max-width:100%;border:1px solid var(--line);border-radius:6px;margin-to
 @media (prefers-color-scheme:dark){.js{color:#7ee2a8}.jn_{color:#ffb86b}.jb{color:#c8a2ff}}
 mark{background:#ffe066;color:#000;border-radius:2px;padding:0 1px}mark.cur{background:#ff9f43;outline:1px solid #c05600}
 .more{color:var(--acc);cursor:pointer}
-#cache-wrap{max-height:166px;overflow:auto;border:1px solid var(--line);border-radius:6px}#cache-wrap table th{position:sticky;top:0;background:var(--card);z-index:1}
+#cache-wrap{max-height:calc(100vh - 240px);min-height:200px;overflow:auto;border:1px solid var(--line);border-radius:6px}.split{display:grid;grid-template-columns:minmax(360px,1fr) minmax(0,1.4fr);gap:16px;align-items:start}@media(max-width:1000px){.split{grid-template-columns:1fr}}#cache-wrap table th{position:sticky;top:0;background:var(--card);z-index:1}
 tr.sel td{background:color-mix(in srgb,var(--acc) 10%,transparent)}
 </style></head><body>
 <header><h1>edgeai portal</h1>
@@ -42,13 +42,18 @@ tr.sel td{background:color-mix(in srgb,var(--acc) 10%,transparent)}
  <div class="card"><h2>Sessions holding tabs</h2><table id="leases"></table></div>
 </section>
 <section id="t-cache" class="hide">
- <div class="card"><h2>Power BI cache</h2>
-  <div class="row"><input id="cache-q" size="34" placeholder="Search caches (kind, name, key)..."><span class="mut" id="cache-count"></span><span style="flex:1"></span><button class="b" id="cache-reload">Reload list</button><button class="b d" id="cache-all">Purge all</button></div>
-  <div class="mut" id="cachedir" style="margin-bottom:8px"></div>
-  <div id="cache-wrap"><table id="cache"></table></div></div>
- <div class="card hide" id="cache-view"><h2 id="cache-title">Entry</h2><div class="row"><button class="b d" id="cache-purge">Purge this entry</button><button class="b" id="cache-close">Close</button></div><div class="row"><input id="js-q" size="30" placeholder="Search keys and values..."><button class="b" id="js-prev" title="Previous (Shift+Enter)">&#8593;</button><button class="b" id="js-next" title="Next (Enter)">&#8595;</button><span class="mut" id="js-count"></span>
-   <span style="flex:1"></span><button class="b" id="js-expand">Expand all</button><button class="b" id="js-collapse">Collapse all</button><button class="b" id="js-copy">Copy JSON</button></div>
-  <div id="tree"></div></div>
+ <div class="split">
+  <div class="card"><h2>Caches</h2>
+   <div class="row"><input id="cache-q" size="26" placeholder="Search (kind, name, key)..."><span class="mut" id="cache-count"></span></div>
+   <div class="row"><button class="b" id="cache-reload">Reload</button><button class="b d" id="cache-all">Purge all</button><span class="mut" id="cachedir" style="word-break:break-all"></span></div>
+   <div id="cache-wrap"><table id="cache"></table></div></div>
+  <div class="card"><h2 id="cache-title">Preview</h2>
+   <div id="cache-empty" class="mut">Select a cache entry on the left and click Read to preview it here.</div>
+   <div id="cache-view" class="hide"><div class="row"><button class="b d" id="cache-purge">Purge this entry</button><button class="b" id="cache-close">Close preview</button></div>
+    <div class="row"><input id="js-q" size="26" placeholder="Search keys and values..."><button class="b" id="js-prev" title="Previous (Shift+Enter)">&#8593;</button><button class="b" id="js-next" title="Next (Enter)">&#8595;</button><span class="mut" id="js-count"></span>
+     <span style="flex:1"></span><button class="b" id="js-expand">Expand all</button><button class="b" id="js-collapse">Collapse all</button><button class="b" id="js-copy">Copy JSON</button></div>
+    <div id="tree"></div></div></div>
+ </div>
 </section>
 <section id="t-play" class="hide">
  <div class="grid2">
@@ -89,8 +94,8 @@ let cacheEntries=[];
 async function loadCache(){const c=await api('/api/cache');$('#cachedir').textContent=c.dir;cacheEntries=c.entries||[];renderCacheList()}
 function renderCacheList(){const q=$('#cache-q').value.trim().toLowerCase();
  const list=cacheEntries.filter(e=>!q||[e.kind,e.name,e.key,e.file].join(' ').toLowerCase().includes(q)).sort((a,b)=>(b.savedAt||'').localeCompare(a.savedAt||'')||(a.name||a.key).localeCompare(b.name||b.key));
- $('#cache-count').textContent=list.length===cacheEntries.length?cacheEntries.length+' entries (newest first)':list.length+' of '+cacheEntries.length;
- table($('#cache'),['Kind','Name','Key','Saved','Size',''],list.map(e=>el('tr',{class:e.file===cacheSel?'sel':''},[e.kind,e.name||'',e.key,e.savedAt,(e.bytes/1024).toFixed(1)+' KB'].map(x=>el('td',{},x)),el('td',{},el('button',{class:'b',onclick:()=>readCache(e)},'Read'),' ',el('button',{class:'b d',onclick:()=>purge(e.file)},'Purge')))))}
+ $('#cache-count').textContent=list.length===cacheEntries.length?cacheEntries.length+' entries, newest first':list.length+' of '+cacheEntries.length;
+ table($('#cache'),['Kind','Name','Saved','Size',''],list.map(e=>el('tr',{class:e.file===cacheSel?'sel':'',title:e.key},[e.kind,e.name||e.key,e.savedAt,(e.bytes/1024).toFixed(1)+' KB'].map(x=>el('td',{},x)),el('td',{},el('button',{class:'b',onclick:()=>readCache(e)},'Read'),' ',el('button',{class:'b d',onclick:()=>purge(e.file)},'Purge')))))}
 $('#cache-q').addEventListener('input',renderCacheList);
 const SEP='␟';let treeData=null,openSet=new Set(),allOpen=false,defDepth=2,query='',curHit=-1;
 const typeOf=v=>v===null?'null':Array.isArray(v)?'array':typeof v;
@@ -125,12 +130,13 @@ $('#js-next').onclick=()=>goHit(1);$('#js-prev').onclick=()=>goHit(-1);
 $('#js-expand').onclick=()=>{if(countNodes(treeData)>20000&&!confirm('This entry is very large; expanding everything may freeze the page. Continue?'))return;allOpen=true;render()};
 $('#js-collapse').onclick=()=>{allOpen=false;openSet=new Set();const d=defDepth;defDepth=1;render();defDepth=d};
 $('#js-copy').onclick=async()=>{try{await navigator.clipboard.writeText(JSON.stringify(treeData,null,2));$('#js-copy').textContent='Copied';setTimeout(()=>$('#js-copy').textContent='Copy JSON',1200)}catch(e){alert('Copy failed: '+e.message)}};
-async function readCache(e){cacheSel=e.file;$('#cache-view').classList.remove('hide');$('#cache-title').textContent=e.kind+' · '+(e.name||e.key);
+function showPreview(on){$('#cache-view').classList.toggle('hide',!on);$('#cache-empty').classList.toggle('hide',on);if(!on)$('#cache-title').textContent='Preview'}
+async function readCache(e){cacheSel=e.file;showPreview(true);$('#cache-title').textContent=e.kind+' · '+(e.name||e.key);
  const r=await fetch('/api/cache/read?file='+encodeURIComponent(e.file));const t=await r.text();
  try{treeData=JSON.parse(t)}catch{treeData=t}
  query='';$('#js-q').value='';allOpen=false;openSet=new Set();render();loadCache()}
-async function purge(f){if(!confirm(f==='all'?'Purge the whole Power BI cache? The next model/fields read takes minutes.':'Purge '+f+'?'))return;const r=await api('/api/cache/purge',{file:f});if(r.error)alert(r.error);if(f===cacheSel||f==='all'){cacheSel='';$('#cache-view').classList.add('hide')}loadCache()}
-$('#cache-reload').onclick=loadCache;$('#cache-all').onclick=()=>purge('all');$('#cache-purge').onclick=()=>purge(cacheSel);$('#cache-close').onclick=()=>{cacheSel='';$('#cache-view').classList.add('hide');loadCache()};
+async function purge(f){if(!confirm(f==='all'?'Purge the whole Power BI cache? The next model/fields read takes minutes.':'Purge '+f+'?'))return;const r=await api('/api/cache/purge',{file:f});if(r.error)alert(r.error);if(f===cacheSel||f==='all'){cacheSel='';showPreview(false)}loadCache()}
+$('#cache-reload').onclick=loadCache;$('#cache-all').onclick=()=>purge('all');$('#cache-purge').onclick=()=>purge(cacheSel);$('#cache-close').onclick=()=>{cacheSel='';showPreview(false);loadCache()};
 
 const cmds={tabs:'list tabs',select:'<tab> make it the default',open:'[url] new tab',close:'[tab]',goto:'<url>',back:'',snapshot:'[limit] headings and interactive elements',text:'visible text',query:'<css> [attr...]',click:'<ref | text=… | css>',type:'<target> <text>',press:'<key> e.g. Enter',scroll:'[dy]',wait:'<target> [ms]',dialog:'accept|dismiss [text]',screenshot:'',status:'',bookmarks:'[query]',teams:'[chats|read|search …]',mail:'[folders|list|read …]',powerbi:'[pages|read|slicers|bookmarks …]'};
 $('#pg-cmd').replaceChildren(...Object.keys(cmds).map(c=>el('option',{value:c},c)));
