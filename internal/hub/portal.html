@@ -20,6 +20,14 @@ button.b{cursor:pointer}button.b:hover{border-color:var(--acc)}button.p{backgrou
 pre{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:10px;overflow:auto;max-height:480px;margin:0;white-space:pre-wrap;word-break:break-word;font:12px/1.4 ui-monospace,Consolas,monospace}
 img.shot{max-width:100%;border:1px solid var(--line);border-radius:6px;margin-top:8px}
 .mut{color:var(--mut)}.hide{display:none}.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}@media(max-width:900px){.grid2{grid-template-columns:1fr}}
+#tree{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px 10px;overflow:auto;max-height:560px;font:12.5px/1.5 ui-monospace,Consolas,monospace}
+.jh{white-space:pre-wrap;word-break:break-word}.jh.c{cursor:pointer}.jh.c:hover{background:color-mix(in srgb,var(--acc) 8%,transparent)}
+.jc{margin-left:16px;border-left:1px dashed var(--line);padding-left:8px}.jt{display:inline-block;width:14px;color:var(--mut)}
+.jk{color:var(--acc)}.jx{color:var(--mut)}.jm{color:var(--mut)}
+.js{color:#1a7f37}.jn_{color:#b35900}.jb{color:#8250df}.jz{color:var(--mut);font-style:italic}
+@media (prefers-color-scheme:dark){.js{color:#7ee2a8}.jn_{color:#ffb86b}.jb{color:#c8a2ff}}
+mark{background:#ffe066;color:#000;border-radius:2px;padding:0 1px}mark.cur{background:#ff9f43;outline:1px solid #c05600}
+.more{color:var(--acc);cursor:pointer}
 tr.sel td{background:color-mix(in srgb,var(--acc) 10%,transparent)}
 </style></head><body>
 <header><h1>edgeai portal</h1>
@@ -36,7 +44,9 @@ tr.sel td{background:color-mix(in srgb,var(--acc) 10%,transparent)}
  <div class="card"><h2>Power BI cache</h2>
   <div class="row"><span class="mut" id="cachedir"></span><button class="b" id="cache-reload">Reload list</button><button class="b d" id="cache-all">Purge all</button></div>
   <table id="cache"></table></div>
- <div class="card hide" id="cache-view"><h2 id="cache-title">Entry</h2><div class="row"><button class="b d" id="cache-purge">Purge this entry</button><button class="b" id="cache-close">Close</button></div><pre id="cache-body"></pre></div>
+ <div class="card hide" id="cache-view"><h2 id="cache-title">Entry</h2><div class="row"><button class="b d" id="cache-purge">Purge this entry</button><button class="b" id="cache-close">Close</button></div><div class="row"><input id="js-q" size="30" placeholder="Search keys and values..."><button class="b" id="js-prev" title="Previous (Shift+Enter)">&#8593;</button><button class="b" id="js-next" title="Next (Enter)">&#8595;</button><span class="mut" id="js-count"></span>
+   <span style="flex:1"></span><button class="b" id="js-expand">Expand all</button><button class="b" id="js-collapse">Collapse all</button><button class="b" id="js-copy">Copy JSON</button></div>
+  <div id="tree"></div></div>
 </section>
 <section id="t-play" class="hide">
  <div class="grid2">
@@ -75,8 +85,43 @@ async function openProfile(p){$('#openres').textContent='Opening '+p.name+'… (
 let cacheSel='';
 async function loadCache(){const c=await api('/api/cache');$('#cachedir').textContent=c.dir;
  table($('#cache'),['Kind','Name','Key','Saved','Size',''],(c.entries||[]).map(e=>el('tr',{class:e.file===cacheSel?'sel':''},[e.kind,e.name||'',e.key,e.savedAt,(e.bytes/1024).toFixed(1)+' KB'].map(x=>el('td',{},x)),el('td',{},el('button',{class:'b',onclick:()=>readCache(e)},'Read'),' ',el('button',{class:'b d',onclick:()=>purge(e.file)},'Purge')))))}
+const SEP='␟';let treeData=null,openSet=new Set(),allOpen=false,defDepth=2,query='',curHit=-1;
+const typeOf=v=>v===null?'null':Array.isArray(v)?'array':typeof v;
+function hl(text){const f=document.createDocumentFragment();if(!query){f.append(text);return f}const lt=text.toLowerCase();let i=0,j;while((j=lt.indexOf(query,i))>=0){f.append(text.slice(i,j));f.append(el('mark',{},text.slice(j,j+query.length)));i=j+query.length}f.append(text.slice(i));return f}
+function span(c,...k){return el('span',{class:c},...k)}
+function leaf(v){const t=typeOf(v);
+ if(t==='string'){const long=v.length>300;const out=span('js');out.append('"');const body=span('');body.append(hl(long?v.slice(0,300):v));out.append(body);
+  if(long){const m=span('more','... +'+(v.length-300)+' chars');m.onclick=e=>{e.stopPropagation();body.replaceChildren(hl(v));m.remove()};out.append(m)}out.append('"');return out}
+ if(t==='number')return span('jn_',hl(String(v)));if(t==='boolean')return span('jb',hl(String(v)));return span('jz','null')}
+function build(val,key,path,depth){const t=typeOf(val),row=el('div'),head=el('div',{class:'jh'});
+ const keyEl=key===null?[]:[typeof key==='number'?span('jx',hl(String(key))):span('jk',hl(String(key))),': '];
+ if(t==='object'||t==='array'){const keys=t==='array'?val.map((_,i)=>i):Object.keys(val),n=keys.length;
+  const tog=span('jt',n?'▸':' '),holder=el('div',{class:'jc hide'});let built=false;
+  head.append(tog,...keyEl,span('jm',(t==='array'?'[':'{')+n+(t==='array'?']':'}')));
+  const setOpen=o=>{if(o&&!built){built=true;for(const k of keys)holder.append(build(val[k],k,path+SEP+k,depth+1))}holder.classList.toggle('hide',!o);tog.textContent=o?'▾':'▸'};
+  if(n){head.classList.add('c');head.onclick=()=>setOpen(holder.classList.contains('hide'))}
+  setOpen(n>0&&(allOpen||openSet.has(path)||depth<defDepth));row.append(head,holder)}
+ else{head.append(span('jt',' '),...keyEl,leaf(val));row.append(head)}
+ return row}
+function countNodes(v){let n=1;if(v&&typeof v==='object')for(const k of Object.keys(v))n+=countNodes(v[k]);return n}
+// which containers must be open so every match is visible (capped)
+function findOpen(){openSet=new Set();if(!query)return;let hits=0;
+ const walk=(v,path,anc)=>{if(hits>=1000)return;const mark=()=>{hits++;for(const a of anc)openSet.add(a)};
+  if(v&&typeof v==='object'){for(const k of Object.keys(v)){if(String(k).toLowerCase().includes(query))mark();walk(v[k],path+SEP+k,[...anc,path])}}
+  else if(String(v).toLowerCase().includes(query))mark()};walk(treeData,'$',[])}
+function render(){const t=$('#tree');t.replaceChildren(build(treeData,null,'$',0));
+ const marks=t.querySelectorAll('mark');curHit=-1;$('#js-count').textContent=query?(marks.length?marks.length+' matches':'no matches'):'';if(marks.length)goHit(1)}
+function goHit(d){const ms=$('#tree').querySelectorAll('mark');if(!ms.length)return;ms.forEach(m=>m.classList.remove('cur'));curHit=(curHit+d+ms.length)%ms.length;const m=ms[curHit];m.classList.add('cur');m.scrollIntoView({block:'center'});$('#js-count').textContent=(curHit+1)+' / '+ms.length}
+let qTimer;$('#js-q').addEventListener('input',()=>{clearTimeout(qTimer);qTimer=setTimeout(()=>{query=$('#js-q').value.trim().toLowerCase();allOpen=false;findOpen();render()},200)});
+$('#js-q').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();goHit(e.shiftKey?-1:1)}});
+$('#js-next').onclick=()=>goHit(1);$('#js-prev').onclick=()=>goHit(-1);
+$('#js-expand').onclick=()=>{if(countNodes(treeData)>20000&&!confirm('This entry is very large; expanding everything may freeze the page. Continue?'))return;allOpen=true;render()};
+$('#js-collapse').onclick=()=>{allOpen=false;openSet=new Set();const d=defDepth;defDepth=1;render();defDepth=d};
+$('#js-copy').onclick=async()=>{try{await navigator.clipboard.writeText(JSON.stringify(treeData,null,2));$('#js-copy').textContent='Copied';setTimeout(()=>$('#js-copy').textContent='Copy JSON',1200)}catch(e){alert('Copy failed: '+e.message)}};
 async function readCache(e){cacheSel=e.file;$('#cache-view').classList.remove('hide');$('#cache-title').textContent=e.kind+' · '+(e.name||e.key);
- const r=await fetch('/api/cache/read?file='+encodeURIComponent(e.file));const t=await r.text();let s=t;try{s=JSON.stringify(JSON.parse(t),null,2)}catch{};$('#cache-body').textContent=s;loadCache()}
+ const r=await fetch('/api/cache/read?file='+encodeURIComponent(e.file));const t=await r.text();
+ try{treeData=JSON.parse(t)}catch{treeData=t}
+ query='';$('#js-q').value='';allOpen=false;openSet=new Set();render();loadCache()}
 async function purge(f){if(!confirm(f==='all'?'Purge the whole Power BI cache? The next model/fields read takes minutes.':'Purge '+f+'?'))return;const r=await api('/api/cache/purge',{file:f});if(r.error)alert(r.error);if(f===cacheSel||f==='all'){cacheSel='';$('#cache-view').classList.add('hide')}loadCache()}
 $('#cache-reload').onclick=loadCache;$('#cache-all').onclick=()=>purge('all');$('#cache-purge').onclick=()=>purge(cacheSel);$('#cache-close').onclick=()=>{cacheSel='';$('#cache-view').classList.add('hide');loadCache()};
 
