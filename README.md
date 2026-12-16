@@ -301,7 +301,13 @@ edgeai powerbi slicer Gateway add Adyen          # add to the selection (Ctrl+cl
 edgeai powerbi slicer Gateway remove Stripe
 edgeai powerbi slicer Gateway clear              # needs the slicer's "Clear selections" button
 edgeai powerbi slicer Date range 5/12/2026 5/15/2026   # date/number range; "-" keeps one side
+edgeai powerbi drill                  # charts/tables of the page: which have a hierarchy and which drill controls work
+edgeai powerbi drill 4 points         # the chart's clickable data points
+edgeai powerbi drill 4 down Nuvei     # drill into a data point (index or words from `points`)
+edgeai powerbi drill 4 up             # Drill up one level (also: next, expand, mode on|off)
 ```
+
+`drill` works on charts and matrices that have a hierarchy (for example Year > Quarter > Month). `up`, `next` and `expand` click the controls in the visual's header, but only after checking that the control really is the top element at that point (reports often overlap visuals); if it is covered, they use the data point's right-click menu instead (Drill up, Expand to next level). `down <point>` always uses that menu, so it never left-clicks a data point and cannot cross-filter the page. Only the drill commands are ever clicked from the menu, never Include or Exclude. Each call shows the visual's axes and data before and after, and warns when nothing changed.
 
 `read` returns the report notes, the **slicer selections** (date range, currency, filters, each with its caption), KPI cards, tables (the rows Power BI has rendered), chart axes and data labels, and the filter pane. It waits for the report to render (a big report can take a minute) and says so if it timed out. Charts are best-effort: you get the labels Power BI exposes, so use `screenshot --tab <id>` to see the page itself. Only visuals rendered on screen are read, so a long page or a scrolling table can be partial; the output says when a table scrolls.
 
@@ -317,7 +323,7 @@ edgeai powerbi slicer Date range 5/12/2026 5/15/2026   # date/number range; "-" 
 
 **Which profile.** `Start-EdgeClone.ps1` clones `Default` unless you pass `-ProfileName`; on this machine `Default` is the personal profile and the OR work profile is `Profile 1`, so for Power BI, Teams or Outlook at OR run `.\scripts\Start-EdgeClone.ps1 -ProfileName "Profile 1" -CloneDir "$env:LOCALAPPDATA\EdgeAIControl\OR" -Port 9334`. `Start-EdgeAISession.ps1` takes the same `-ProfileName` (default `Default`). Check `edge://version` ("Profile path") if your machine numbers profiles differently. `powerbi bookmarks` reads the bookmarks of `--profile` / `EDGE_PROFILE`, else the profile Edge used last.
 
-**Layout notes.** Parsing uses the visual type class (`visual-pivotTable`, `visual-slicer`, ...) and ARIA roles, not generated class names, and the app navigation pane (`app-navigation-list`). Reports opened from their workspace list their pages in a `Pages` tab list; both layouts are supported by `pages` and `read`. MCP tools: `powerbi_bookmarks`, `powerbi_open`, `powerbi_pages`, `powerbi_read`, `powerbi_fields`, `powerbi_slicers`, `powerbi_slicer`. The Edge monitor extension cannot run these commands.
+**Layout notes.** Parsing uses the visual type class (`visual-pivotTable`, `visual-slicer`, ...) and ARIA roles, not generated class names, and the app navigation pane (`app-navigation-list`). Reports opened from their workspace list their pages in a `Pages` tab list; both layouts are supported by `pages` and `read`. MCP tools: `powerbi_bookmarks`, `powerbi_open`, `powerbi_pages`, `powerbi_read`, `powerbi_fields`, `powerbi_slicers`, `powerbi_slicer`, `powerbi_drill`. The Edge monitor extension cannot run these commands.
 
 Reports hold confidential company data. Point this only at reports you are allowed to process this way; see *Security and compliance*.
 

@@ -4,7 +4,8 @@ package powerbi
 // app.fabric.microsoft.com): published apps and reports. It only reads the DOM,
 // except openNav, which clicks a page or report in the navigation pane the way a
 // user would. The slicer functions (slicers, sResolve, sState, sFind, sScroll,
-// sInput) only locate things; Go does the clicking and typing. It never touches
+// sInput) and the drill functions (dList, dPick, dInfo, dData, overlayOpen,
+// menuItems) only locate things; Go does the clicking and typing. It never touches
 // exports, report settings or the filter pane.
 //
 // It is an expression: Go evaluates `(pbiLib).method(args)`.
@@ -416,6 +417,86 @@ const pbiLib = `(() => {
     return { ok: true, count: ins.length, value: el.value, ...centre(el) };
   }
 
+  // ---- drill up / down on visuals with a hierarchy ---------------------------
+  // The header of a visual (shown while the pointer is over it) carries Drill up, the
+  // Drill down on/off toggle, "Go to the next level" and "Expand all down one level" when the
+  // visual has a hierarchy. This only locates those buttons and data points; Go clicks them.
+  const DRILL = { up: /^drill up/i, mode: /drill down$|drill mode is on/i, next: /next level in the hierarchy/i, expand: /expand all down one level/i };
+  const SKIP = /^(textbox|shape|image|actionButton|advancedSlicerVisual|slicer|card|cardVisual|multiRowCard|kpi)$/;
+
+  // Visuals that could have a hierarchy, in reading order.
+  function dRaw() {
+    const raw = visuals().map(v => { const r = v.getBoundingClientRect();
+      return { v, type: typeOf(v), x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) }; })
+      .filter(o => o.type && !SKIP.test(o.type) && o.w > 5 && o.h > 5);
+    raw.sort((a, b) => Math.round(a.y / 24) - Math.round(b.y / 24) || a.x - b.x);
+    return raw.map((o, i) => Object.assign(o, { index: i, title: titleOf(o.v) }));
+  }
+  const dGet = i => dRaw().find(o => o.index === i);
+  const dList = () => dRaw().map(o => ({ index: o.index, type: o.type, title: o.title, x: o.x, y: o.y, w: o.w, h: o.h,
+    cx: o.x + Math.round(o.w / 2), cy: o.y + Math.round(o.h / 2) }));
+
+  function dPick(a) {
+    const all = dRaw();
+    let hit;
+    if (a.index != null) hit = all.filter(o => o.index === a.index);
+    else {
+      const t = norm(a.text);
+      hit = all.filter(o => norm(o.title) === t);
+      if (!hit.length) hit = all.filter(o => norm(o.title).includes(t) || norm(o.type).includes(t));
+    }
+    if (hit.length !== 1) return { ok: false, error: hit.length ? 'ambiguous' : 'no match', candidates: (hit.length ? hit : all).map(o => o.index + '  ' + o.type + (o.title ? ' "' + o.title + '"' : '') + ' at ' + o.x + ',' + o.y) };
+    const o = hit[0];
+    o.v.scrollIntoView({ block: 'nearest' });
+    const r = o.v.getBoundingClientRect();
+    return { ok: true, index: o.index, type: o.type, title: o.title, x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+  }
+
+  // Data points: the shapes (bars, markers) with a label such as "Blockfort: 568133.52"; the plot
+  // area and the unlabelled axis items are not data points.
+  const dPoints = o => $$('svg [role=option]', o.v).filter(e => e.getBoundingClientRect().width > 0)
+    .filter(e => { const l = e.getAttribute('aria-label') || ''; return l && !/^(Plot area|Forecast area)/.test(l) && !/^(Plot area|Forecast area)/.test((e.closest('[role=listbox]') || e).getAttribute('aria-label') || ''); }).map((e, i) => {
+    const g = e.closest('[role=listbox]');
+    const r = e.getBoundingClientRect();
+    return { index: i, series: g ? g.getAttribute('aria-label') || '' : '', label: e.getAttribute('aria-label') || '',
+      x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2),
+      hit: (() => { const t = document.elementFromPoint(Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)); return !!t && (e === t || e.contains(t)); })() };
+  });
+
+  // What the visual shows (to compare before and after) and its header controls. Call it while
+  // the pointer is over the visual: the header is not rendered otherwise.
+  function dInfo(i) {
+    const o = dGet(i);
+    if (!o) return { ok: false };
+    const c = o.v.closest('visual-container') || o.v;
+    const btns = $$('.visualHeaderItemContainer button', c).map(b => ({ label: b.getAttribute('aria-label') || '', b }))
+      .filter(x => Object.values(DRILL).some(re => re.test(x.label)));
+    const can = {}, at = {}, hit = {};
+    let mode = '';
+    for (const k of Object.keys(DRILL)) {
+      const x = btns.find(y => DRILL[k].test(y.label));
+      if (x) {
+        can[k] = !x.b.disabled && x.b.getAttribute('aria-disabled') !== 'true'; at[k] = centre(x.b);
+        // A click goes to whatever is on top at that point: only trust the button if it is the top element.
+        const top = document.elementFromPoint(at[k].x, at[k].y);
+        hit[k] = !!top && x.b.contains(top);
+      }
+      if (x && k === 'mode') mode = /turn off|drill mode is on/i.test(x.label) ? 'on' : 'off';
+    }
+    const pts = dPoints(o);
+    return { ok: true, index: o.index, type: o.type, title: o.title, drillable: btns.length > 0, mode, can, at, hit,
+      text: clean(o.v.innerText).split('\n').slice(0, 40).join('\n'), points: pts.slice(0, 12).map(p => (p.series ? p.series + ': ' : '') + p.label), pointCount: pts.length };
+  }
+  function dData(i) { const o = dGet(i); return o ? dPoints(o) : []; }
+
+  // A popup (context menu, dropdown) puts a transparent backdrop over the whole page; every click
+  // would hit it. The context-menu items of a data point (Drill down, Drill up, ...) are listed
+  // with their points; only the ones Go asks for by exact name are ever clicked.
+  const overlayOpen = () => $$('.cdk-overlay-backdrop').some(shown);
+  function menuItems() {
+    return $$('.cdk-overlay-pane .pbi-menu-item-text-container').filter(shown).map(e => Object.assign({ text: flat(e.innerText) }, centre(e)));
+  }
+
   return { state, sig, nav, openNav, snapshot, mode, modeMenu, pickMode, ribbonTab, selectionPane, toggleSelection,
-    selItems, expandOne, selectItem, wells, slicers, sResolve, sState, sFind, sScroll, sInput };
+    selItems, expandOne, selectItem, wells, slicers, sResolve, sState, sFind, sScroll, sInput, dList, dPick, dInfo, dData, overlayOpen, menuItems };
 })()`

@@ -387,6 +387,29 @@ func tools(run cmds.Runner, allowEval bool) []tool {
 				}
 				r.JSON = a.boolean("json")
 			})},
+		tool{"powerbi_drill", "Power BI on the web: drill up and down on charts and matrices that have a hierarchy. " +
+			"Without visual it lists the page's charts and tables (index, type, title) and whether each has a hierarchy and which drill controls are enabled. " +
+			"With visual (index or words of title/type) and action: up = Drill up one level; next = go to the next level for all data points; expand = expand all down one level; " +
+			"mode (values [\"on\"|\"off\"]) = the Drill down toggle; points = list the clickable data points; down (values = [data point index or words]) = drill into that data point " +
+			"(turns Drill down on for the click and back off afterwards). Returns what the visual showed before and after. It changes the view only (nothing is saved to the report). " +
+			"Then call powerbi_read for the new numbers.",
+			schema(map[string]any{"visual": desc(pStr, "Index from the list, or words of the visual's title or type; omit to list"),
+				"action": desc(pStr, "up | down | next | expand | mode | points"),
+				"values": map[string]any{"type": "array", "items": pStr, "description": "down: the data point (index or words); mode: [\"on\"] or [\"off\"]"},
+				"json":   desc(pBool, "Structured JSON instead of text"), "tab": pTab}),
+			pbi("drill", func(a args, r *cmds.Request) {
+				if v := a.str("visual"); v != "" {
+					r.Args = append(r.Args, v, a.str("action"))
+					if vs, ok := a["values"].([]any); ok {
+						for _, x := range vs {
+							if s, ok := x.(string); ok {
+								r.Args = append(r.Args, s)
+							}
+						}
+					}
+				}
+				r.JSON = a.boolean("json")
+			})},
 		tool{"powerbi_read", "Power BI on the web: read the open report page as text: notes, slicer selections (date range, currency, filters), KPI cards, tables, chart axes and data labels, filter pane. " +
 			"Give page (index or name from powerbi_pages) to open another page first, and report to switch report within the app. " +
 			"Read-only (use powerbi_slicer to change a slicer). Only visuals rendered on screen are read; use a screenshot to see the page itself. Waits for the report to render.",
@@ -468,7 +491,7 @@ func Serve(run cmds.Runner, in io.Reader, out io.Writer, allowEval bool) error {
 					"If a click is blocked by a pop-up, the error lists the pop-up's buttons as refs: dismiss it, then retry. " +
 					"Ask the user before submitting forms, purchases, messages or anything irreversible. " +
 					"To find or open a saved site use edge_bookmarks / edge_open_bookmark. " +
-					"For bookmarked Power BI reports use powerbi_bookmarks, powerbi_open, powerbi_pages, powerbi_slicers and powerbi_read to read; powerbi_slicer changes one slicer (filter, dropdown, date range) and only the view, never the saved report." +
+					"For bookmarked Power BI reports use powerbi_bookmarks, powerbi_open, powerbi_pages, powerbi_slicers and powerbi_read to read; powerbi_slicer changes one slicer (filter, dropdown, date range) and powerbi_drill drills a chart or matrix up and down; both change only the view, never the saved report." +
 					"For Outlook mail (outlook.cloud.microsoft/mail) use mail_folders, mail_list, mail_search and mail_read; they never send or change mail. mail_move moves a message: preview first, and move only after the user agrees. " +
 					"For Microsoft Teams use the teams_* tools (chats, read, search, find): they parse chats and messages directly.",
 			}, nil)

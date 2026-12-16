@@ -179,3 +179,73 @@ func TestPowerBISlicerArgs(t *testing.T) {
 		}
 	}
 }
+
+func TestMatchDrillPoint(t *testing.T) {
+	pts := []PBIDrillPoint{{Index: 0, Series: "Blockfort", Label: "568133.52"}, {Index: 1, Series: "OnRamp", Label: "449057.39"}, {Index: 2, Series: "USDT Exchange", Label: "175845.8"}}
+	if p, err := matchDrillPoint(pts, "1"); err != nil || p.Series != "OnRamp" {
+		t.Errorf("index: %v %v", p, err)
+	}
+	if p, err := matchDrillPoint(pts, "usdt exchange"); err != nil || p.Index != 2 {
+		t.Errorf("words: %v %v", p, err)
+	}
+	if _, err := matchDrillPoint(pts, "9"); err == nil {
+		t.Error("missing index should fail")
+	}
+	if _, err := matchDrillPoint(pts, "nothing"); err == nil || !strings.Contains(err.Error(), "no match") || !strings.Contains(err.Error(), "OnRamp") {
+		t.Errorf("no match should list the points, got %v", err)
+	}
+	if _, err := matchDrillPoint(pts, "5"); err == nil {
+		t.Error("an out-of-range index must not fall back to a text match")
+	}
+	dup := append(pts, PBIDrillPoint{Index: 3, Series: "OnRamp", Label: "1.0"})
+	if _, err := matchDrillPoint(dup, "onramp"); err == nil || !strings.Contains(err.Error(), "ambiguous") {
+		t.Errorf("two matches should be ambiguous, got %v", err)
+	}
+}
+
+func TestDrillTranscripts(t *testing.T) {
+	l := &PBIDrillList{Page: "Overview", Visuals: []PBIDrillVisual{
+		{Index: 0, Type: "areaChart"},
+		{Index: 1, Type: "lineStackedColumnComboChart", Title: "GTV", Drillable: true, Mode: "off", Can: map[string]bool{"up": true, "mode": true, "expand": true}},
+	}}
+	out := l.Transcript()
+	for _, want := range []string{"0  areaChart: no hierarchy", `1  lineStackedColumnComboChart "GTV": drill down off; can: up, mode, expand`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("list transcript lacks %q:\n%s", want, out)
+		}
+	}
+	r := &PBIDrillResult{Visual: PBIDrillVisual{Index: 1, Type: "pivotTable"}, Action: "up",
+		Before: &PBIDrillView{Text: "Month\nMay"}, After: &PBIDrillView{Text: "Quarter\nQ2", Mode: "off", Can: map[string]bool{"up": true}}}
+	out = r.Transcript()
+	for _, want := range []string{"was: Month, May", "now: Quarter, Q2", "can: up"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("result transcript lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestPowerBIDrillArgs(t *testing.T) {
+	c := &Client{}
+	for _, tc := range []struct {
+		visual, action string
+		args           []string
+	}{
+		{"1", "sideways", nil},
+		{"1", "down", nil},
+		{"1", "mode", nil},
+		{"1", "mode", []string{"maybe"}},
+		{"", "up", nil},
+	} {
+		if _, err := c.PowerBIDrill(PBIOpts{}, tc.visual, tc.action, tc.args); err == nil {
+			t.Errorf("PowerBIDrill(%q, %q, %v) should fail before touching the browser", tc.visual, tc.action, tc.args)
+		}
+	}
+	// Only drill commands may ever be clicked from a data point's menu: never Include / Exclude.
+	for action, labels := range pbiDrillMenuLabels {
+		for _, l := range labels {
+			if strings.EqualFold(l, "Include") || strings.EqualFold(l, "Exclude") || !strings.Contains(strings.ToLower(l), "drill") && !strings.Contains(strings.ToLower(l), "level") {
+				t.Errorf("menu label %q for %q is not a drill command", l, action)
+			}
+		}
+	}
+}

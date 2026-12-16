@@ -117,6 +117,18 @@ Power BI on the web (app.powerbi.com; reads, and changes slicers: view state onl
   powerbi slicer <index|name> range <from> <to>
                               date or number range slicer: type the values in the format the slicer
                               shows (see 'slicers'); "-" keeps one side. Shows the selection before and after
+  powerbi drill               the page's charts and tables: which have a hierarchy (drill down on/off,
+                              which controls are enabled)
+  powerbi drill <visual> up|next|expand
+                              Drill up one level / go to the next level / expand all down one level.
+                              visual = index from 'drill' or words of its title or type
+  powerbi drill <visual> mode on|off
+                              the Drill down toggle
+  powerbi drill <visual> points
+                              the chart's clickable data points (index, series, label)
+  powerbi drill <visual> down <point>
+                              drill into a data point (index or words). Turns Drill down on for the
+                              click and back off after. Shows the visual before and after
   powerbi fields [page]       which fields (table and column or measure) each visual uses: its field
                               wells. Needs the Edit view, which reports inside an app do not have, so
                               for an app report it opens the workspace copy (groups/<ws>/reports/<id>)

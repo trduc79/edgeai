@@ -348,6 +348,22 @@ func runPowerBI(b *browser.Browser, r Request) (any, error) {
 			return l, err
 		}
 		return l.Transcript(), nil
+	case "drill": // drill [<visual> <up|down|next|expand|mode|points> [args...]]
+		if len(r.Args) == 1 {
+			l, err := pc.PowerBIDrillList(o)
+			if err != nil || r.JSON {
+				return l, err
+			}
+			return l.Transcript(), nil
+		}
+		if len(r.Args) < 3 {
+			return nil, errors.New("powerbi drill: usage `powerbi drill` (list) or `powerbi drill <index|name> <up|down|next|expand|mode|points> [arg...]`")
+		}
+		d, err := pc.PowerBIDrill(o, r.Args[1], r.Args[2], r.Args[3:])
+		if err != nil || r.JSON {
+			return d, err
+		}
+		return d.Transcript(), nil
 	case "slicer": // slicer <index|name> <values|set|add|remove|clear|range> [values...]
 		if len(r.Args) < 3 {
 			return nil, errors.New("powerbi slicer: usage `powerbi slicer <index|name> <values|set|add|remove|clear|range> [value...]` (list slicers with `powerbi slicers`)")
@@ -358,5 +374,5 @@ func runPowerBI(b *browser.Browser, r Request) (any, error) {
 		}
 		return s.Transcript(), nil
 	}
-	return nil, fmt.Errorf("powerbi: unknown subcommand %q (status, bookmarks, open, pages, read, fields, slicers, slicer)", sub)
+	return nil, fmt.Errorf("powerbi: unknown subcommand %q (status, bookmarks, open, pages, read, fields, slicers, slicer, drill)", sub)
 }
