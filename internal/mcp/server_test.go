@@ -13,8 +13,18 @@ import (
 	"edgeai/internal/cmds"
 )
 
+// isolateEdgeEnv clears the variables that point discovery at a real browser, so these tests
+// give the same answer whether or not an Edge (or a clone) is running or EDGE_* is set.
+func isolateEdgeEnv(t *testing.T) {
+	t.Helper()
+	for _, k := range []string{"EDGE_CDP_ENDPOINT", "EDGE_USER_DATA_DIR", "EDGE_CHANNEL"} {
+		t.Setenv(k, "")
+	}
+}
+
 // Protocol-level test: no browser needed.
 func TestProtocol(t *testing.T) {
+	isolateEdgeEnv(t)
 	// Point discovery at an empty dir so tool calls fail cleanly instead of finding a real Edge.
 	empty := t.TempDir()
 	t.Setenv("LOCALAPPDATA", empty)
@@ -63,6 +73,7 @@ func TestProtocol(t *testing.T) {
 }
 
 func TestActivePortParsing(t *testing.T) {
+	isolateEdgeEnv(t)
 	d := t.TempDir()
 	os.WriteFile(filepath.Join(d, "DevToolsActivePort"), []byte("9333\r\n/devtools/browser/abc\r\n"), 0o644)
 	ws, src, err := cdp.Resolve(cdp.Options{UserDataDir: d})
