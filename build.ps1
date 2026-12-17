@@ -21,14 +21,25 @@ try {
   if ($LASTEXITCODE) { throw "go vet failed" }
   go test ./...
   if ($LASTEXITCODE) { throw "go test failed" }
-  # A running orchestrator (it never idles out by default) locks the exe; stop it first.
+  # A running edgeai (orchestrator, keep-alive session, an MCP client's `edgeai mcp`) locks the
+  # exe and Windows refuses to overwrite it, but it does allow a rename. Move the old one aside,
+  # build in its place; running processes keep the old file until they restart.
+  $old = "$Out.old"
+  $moved = $false
   if (Test-Path $Out) {
-    Write-Host "Stopping edgeai ($Out stop)..."
-    try { & $Out stop 2>&1 | Out-Host } catch { Write-Warning "edgeai stop failed: $_" }
-    $global:LASTEXITCODE = 0
-    Start-Sleep -Milliseconds 500
+    Remove-Item $old -Force -ErrorAction SilentlyContinue   # leftover from a previous build; may still be running
+    if (Test-Path $old) { $old = "$Out.$([DateTime]::Now.ToString('HHmmss')).old" }
+    Move-Item $Out $old -Force
+    $moved = $true
   }
   go build -trimpath -ldflags "-s -w" -o $Out ./cmd/edgeai
-  if ($LASTEXITCODE) { throw "go build failed" }
+  if ($LASTEXITCODE) {
+    if ($moved -and -not (Test-Path $Out)) { Move-Item $old $Out -Force }   # keep the last good exe
+    throw "go build failed"
+  }
+  if ($moved) {
+    Remove-Item $old -Force -ErrorAction SilentlyContinue
+    if (Test-Path $old) { Write-Host "Old build still in use ($old); running edgeai keeps it until restarted." -ForegroundColor Yellow }
+  }
   Write-Host "Built $Out ($([math]::Round((Get-Item $Out).Length/1MB,1)) MB)" -ForegroundColor Green
 } finally { Pop-Location }
