@@ -115,6 +115,7 @@ main>section{flex:1;min-height:0;min-width:0;display:flex}
      <label>speed <select id="sc-fps"><option value="1">1 fps</option><option value="2" selected>2 fps</option><option value="4">4 fps</option><option value="10">10 fps</option><option value="15">15 fps</option><option value="30">30 fps</option></select></label>
      <label>quality <select id="sc-q"><option value="30">low</option><option value="50" selected>medium</option><option value="80">high</option></select></label>
      <label>width <select id="sc-w"><option value="800">800</option><option value="1100" selected>1100</option><option value="0">full</option></select></label>
+     <button class="b" id="sc-min" title="1 fps, low quality, 800 wide: least bandwidth">Min</button><button class="b" id="sc-max" title="30 fps, high quality, full width: sharpest and smoothest">Max</button>
      <span class="mut">follows the tab in the box above (else the selected one); it never switches tabs</span></div>
     <div class="screen" id="sc-box" tabindex="0"><div class="fsbar" id="fs-bar"><div class="fstabs" id="fs-tabs"></div><div class="fsmenu hide" id="fs-menu" role="menu"></div><div class="fsmenu fsq hide" id="fs-q"></div><div class="fsnav"><button id="fs-back" title="Back (Alt+Left)" aria-label="Back">&#x25C0;</button><button id="fs-fwd" title="Forward (Alt+Right)" aria-label="Forward">&#x25B6;</button><button id="fs-reload" title="Reload" aria-label="Reload">&#x27F3;</button><input id="fs-url" autocomplete="off" spellcheck="false" placeholder="Type a URL and press Enter" aria-label="Address"><button class="go" id="fs-go" title="Load the address (Enter)">Load</button><button class="go key" id="fs-esc" title="Send the Escape key to the page (the real Esc leaves fullscreen)">Esc</button><button class="go key" id="fs-qb" title="Speed, quality and width of the live picture" aria-haspopup="true">&#9881; Quality</button><button class="go key" id="fs-exit" title="Leave fullscreen">Exit</button></div></div><div class="ph" id="sc-ph">Start live to watch the browser, or run the screenshot command.</div><img id="pg-img" class="hide" alt="screen"><textarea id="sc-in" aria-label="Type into the browser tab" autocomplete="off" autocapitalize="off" spellcheck="false" tabindex="-1"></textarea><div class="fsmenu rcm hide" id="rc-menu" role="menu"></div><button class="fsb cb" id="sc-ctl" title="Send your clicks, scrolling and typing on the image to the browser tab">Control: off</button><button class="fsb" id="sc-fs" title="Fullscreen (double-click)" aria-label="Fullscreen">&#x26F6;</button></div>
    </div>
@@ -249,9 +250,9 @@ function toggleFs(){const b=$('#sc-box');if(document.fullscreenElement)document.
 let ctl=false,sendQ=Promise.resolve(),lastWheel=0,wheelAcc=0;
 function sendInput(input){sendQ=sendQ.then(()=>api('/api/input',{profile:$('#pg-profile').value,tab:effTab(),input})).then(r=>{if(r&&r.error)$('#sc-info').textContent='· '+String(r.error).slice(0,140)}).catch(e=>{$('#sc-info').textContent='· '+e.message.slice(0,140)});setTimeout(frame,200);setTimeout(frame,700)}
 // where a pointer event landed on the picture, as fractions of it (the image is letterboxed inside the box)
-function imgPos(e){const img=$('#pg-img');if(img.classList.contains('hide')||!img.naturalWidth)return null;const r=img.getBoundingClientRect();
+function imgPos(e,clamp){const img=$('#pg-img');if(img.classList.contains('hide')||!img.naturalWidth)return null;const r=img.getBoundingClientRect();
  const sc=Math.min(r.width/img.naturalWidth,r.height/img.naturalHeight),w=img.naturalWidth*sc,h=img.naturalHeight*sc,l=r.left+(r.width-w)/2,t=r.top+(r.height-h)/2;
- const x=(e.clientX-l)/w,y=(e.clientY-t)/h;if(x<0||x>1||y<0||y>1)return null;return {x,y,px:e.clientX-$('#sc-box').getBoundingClientRect().left,py:e.clientY-$('#sc-box').getBoundingClientRect().top}}
+ let x=(e.clientX-l)/w,y=(e.clientY-t)/h;if(clamp){x=Math.max(0,Math.min(1,x));y=Math.max(0,Math.min(1,y))}else if(x<0||x>1||y<0||y>1)return null;return {x,y,px:e.clientX-$('#sc-box').getBoundingClientRect().left,py:e.clientY-$('#sc-box').getBoundingClientRect().top}}
 function ripple(p){const d=document.createElement('div');d.className='rip';d.style.left=p.px+'px';d.style.top=p.py+'px';$('#sc-box').appendChild(d);setTimeout(()=>d.remove(),600)}
 const mods=e=>(e.altKey?1:0)|(e.ctrlKey?2:0)|(e.metaKey?4:0)|(e.shiftKey?8:0);
 function setCtl(on){ctl=on;$('#sc-ctl').classList.toggle('on',on);$('#sc-ctl').textContent='Control: '+(on?'on':'off');$('#sc-box').classList.toggle('ctl',on);if(on)typeFocus()}
@@ -260,7 +261,7 @@ $('#sc-ctl').onclick=e=>{e.stopPropagation();setCtl(!ctl)};
 $('#sc-ctl').ondblclick=e=>e.stopPropagation();
 $('#sc-fs').onclick=e=>{e.stopPropagation();toggleFs()};
 $('#sc-box').ondblclick=e=>{if(!ctl&&!e.target.closest('.fsbar'))toggleFs()};
-$('#sc-box').addEventListener('click',e=>{if(!ctl||e.target.closest('.fsbar')||e.target.closest('#rc-menu')||e.target.id==='sc-fs'||e.target.id==='sc-ctl')return;typeFocus();const p=imgPos(e);if(!p)return;ripple(p);sendInput({kind:'click',x:p.x,y:p.y,clicks:Math.min(e.detail||1,2),mods:mods(e)})});
+$('#sc-box').addEventListener('click',e=>{if(suppressClick||!ctl||e.target.closest('.fsbar')||e.target.closest('#rc-menu')||e.target.id==='sc-fs'||e.target.id==='sc-ctl')return;typeFocus();const p=imgPos(e);if(!p)return;ripple(p);sendInput({kind:'click',x:p.x,y:p.y,clicks:Math.min(e.detail||1,3),mods:mods(e)})});
 // Right and middle buttons: a right click raises 'contextmenu' and a middle click 'auxclick' (never 'click'), and a
 // middle press would also start the page's own autoscroll, so that press is swallowed.
 function sendBtn(e,button){if(!ctl||e.target.closest('.fsbar'))return;e.preventDefault();typeFocus();const p=imgPos(e);if(!p)return;ripple(p);sendInput({kind:'click',x:p.x,y:p.y,button,clicks:1,mods:mods(e)})}
@@ -282,7 +283,17 @@ function rcShow(c,x,y){const m=$('#rc-menu'),it=(l,fn)=>el('button',{role:'menui
  m.replaceChildren(...items);m.classList.remove('hide');const b=m.getBoundingClientRect();m.style.left=Math.max(0,Math.min(x,innerWidth-b.width-4))+'px';m.style.top=Math.max(0,Math.min(y,innerHeight-b.height-4))+'px'}
 document.addEventListener('click',rcClose);document.addEventListener('keydown',e=>{if(e.key==='Escape')rcClose()});
 $('#sc-box').addEventListener('auxclick',e=>{if(e.button===1)sendBtn(e,'middle')});
-$('#sc-box').addEventListener('mousedown',e=>{if(ctl&&e.button===1&&!e.target.closest('.fsbar'))e.preventDefault()});
+// Click and drag selects text (and drags things) in the page: the press, the moves and the release are replayed, not just a click.
+let dn=null,dragging=false,lastMv=0,suppressClick=false;
+$('#sc-box').addEventListener('mousedown',e=>{if(!ctl||e.target.closest('.fsbar')||e.target.closest('#rc-menu'))return;
+ if(e.button===1)e.preventDefault();
+ else if(e.button===0){e.preventDefault();typeFocus();const p=imgPos(e);dn=p?{x:e.clientX,y:e.clientY,p,mods:mods(e)}:null;dragging=false}});
+document.addEventListener('mousemove',e=>{if(!dn)return;
+ if(!dragging){if(Math.hypot(e.clientX-dn.x,e.clientY-dn.y)<5)return;dragging=true;lastMv=0;sendInput({kind:'down',x:dn.p.x,y:dn.p.y,mods:dn.mods})}
+ const now=Date.now();if(now-lastMv<60)return;lastMv=now;const q=imgPos(e,true);if(q)sendInput({kind:'drag',x:q.x,y:q.y,mods:mods(e)})});
+document.addEventListener('mouseup',e=>{if(!dn)return;
+ if(dragging){const q=imgPos(e,true);if(q){sendInput({kind:'drag',x:q.x,y:q.y,mods:mods(e)});sendInput({kind:'up',x:q.x,y:q.y,mods:mods(e)})}suppressClick=true;setTimeout(()=>suppressClick=false,100)}
+ dn=null;dragging=false});
 $('#sc-box').addEventListener('wheel',e=>{if(!ctl||e.target.closest('.fsbar')||e.target.closest('#rc-menu'))return;const p=imgPos(e);if(!p)return;e.preventDefault();const k=e.deltaMode===1?40:e.deltaMode===2?600:1;wheelAcc+=e.deltaY*k;const now=Date.now();
  if(now-lastWheel<120)return;lastWheel=now;const dy=wheelAcc;wheelAcc=0;sendInput({kind:'wheel',x:p.x,y:p.y,dy,mods:mods(e)})},{passive:false});
 $('#sc-box').addEventListener('keydown',e=>{if(!ctl||e.target.closest('.fsbar')||['Shift','Control','Alt','Meta','CapsLock'].includes(e.key))return;if(e.key==='Escape'&&document.fullscreenElement)return;
@@ -331,9 +342,12 @@ function fsMenu(t,x,y){fsQClose();const m=$('#fs-menu'),muted=fsMuted.has(t.id);
 // Quality popover: copies of the Screen's speed / quality / width selects, kept in step with them (the originals are not visible in fullscreen).
 const fsQ=[['Speed','#sc-fps'],['Quality','#sc-q'],['Width','#sc-w']];
 // Set all three at once and restart the stream once (each select's own change would restart it three times).
-function fsPreset(v){for(const [id,x] of Object.entries(v))$(id).value=x;$('#sc-fps').dispatchEvent(new Event('change'));fsQOpen()}
+const PRESET_MIN={'#sc-fps':'1','#sc-q':'30','#sc-w':'800'},PRESET_MAX={'#sc-fps':'30','#sc-q':'80','#sc-w':'0'};
+function setPreset(v){for(const [id,x] of Object.entries(v))$(id).value=x;$('#sc-fps').dispatchEvent(new Event('change'))}
+function fsPreset(v){setPreset(v);fsQOpen()}
+$('#sc-min').onclick=()=>setPreset(PRESET_MIN);$('#sc-max').onclick=()=>setPreset(PRESET_MAX);
 function fsQClose(){$('#fs-q').classList.add('hide')}
-function fsQOpen(){const q=$('#fs-q');q.replaceChildren(...fsQ.flatMap(([n,id])=>{const o=$(id),c=o.cloneNode(true);c.removeAttribute('id');c.value=o.value;c.onchange=()=>{o.value=c.value;o.dispatchEvent(new Event('change'))};return [el('label',{},n),c]}),el('div',{class:'presets'},el('button',{title:'1 fps, low quality, 800 wide: least bandwidth',onclick:()=>fsPreset({'#sc-fps':'1','#sc-q':'30','#sc-w':'800'})},'Min'),el('button',{title:'30 fps, high quality, full width: sharpest and smoothest',onclick:()=>fsPreset({'#sc-fps':'30','#sc-q':'80','#sc-w':'0'})},'Max')),el('div',{class:'hint'},'Lower speed, quality and width use less bandwidth; higher ones look sharper.'));q.classList.remove('hide');fsMenuClose()}
+function fsQOpen(){const q=$('#fs-q');q.replaceChildren(...fsQ.flatMap(([n,id])=>{const o=$(id),c=o.cloneNode(true);c.removeAttribute('id');c.value=o.value;c.onchange=()=>{o.value=c.value;o.dispatchEvent(new Event('change'))};return [el('label',{},n),c]}),el('div',{class:'presets'},el('button',{title:'1 fps, low quality, 800 wide: least bandwidth',onclick:()=>fsPreset(PRESET_MIN)},'Min'),el('button',{title:'30 fps, high quality, full width: sharpest and smoothest',onclick:()=>fsPreset(PRESET_MAX)},'Max')),el('div',{class:'hint'},'Lower speed, quality and width use less bandwidth; higher ones look sharper.'));q.classList.remove('hide');fsMenuClose()}
 $('#fs-qb').onclick=e=>{e.stopPropagation();$('#fs-q').classList.contains('hide')?fsQOpen():fsQClose()};
 $('#fs-q').addEventListener('click',e=>e.stopPropagation());
 document.addEventListener('click',()=>{fsMenuClose();fsQClose()});document.addEventListener('keydown',e=>{if(e.key==='Escape'){fsMenuClose();fsQClose()}});
