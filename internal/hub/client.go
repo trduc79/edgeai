@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -37,7 +38,7 @@ func Find() (*State, error) {
 
 // SpawnNode starts one more process of the group in the background (it stands by, or becomes master
 // when there is none). Output goes to ~/.edgeai/orchestrator.log.
-func SpawnNode(idle time.Duration, size int) error {
+func SpawnNode(idle time.Duration, size, port int) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -50,7 +51,11 @@ func SpawnNode(idle time.Duration, size int) error {
 		return err
 	}
 	defer log.Close()
-	cmd := exec.Command(exe, "serve", "--foreground", "--idle", idle.String(), "--nodes", fmt.Sprint(size))
+	args := []string{"serve", "--foreground", "--idle", idle.String(), "--nodes", fmt.Sprint(size)}
+	if port > 0 {
+		args = append(args, "--port", fmt.Sprint(port))
+	}
+	cmd := exec.Command(exe, args...)
 	cmd.Env = os.Environ()
 	if err := startDetached(cmd, log); err != nil {
 		return err
@@ -63,7 +68,30 @@ func SpawnNode(idle time.Duration, size int) error {
 type Options struct {
 	Idle time.Duration // idle timeout the group is started with (0 = never)
 	Size int
+	Force bool         // with Port: stop a running orchestrator that listens elsewhere and start one on Port
+	Port int           // port the master's API should listen on (0 = any free one); see ResolvePort
 	Wait time.Duration // how long to wait for a master (default 30s)
+}
+
+// PortEnv overrides the --port flag.
+const PortEnv = "EDGEAI_PORT"
+
+// ResolvePort returns the master's wanted port: EDGEAI_PORT when set, else the flag value
+// (0 = pick any free port).
+func ResolvePort(flagPort int) (int, error) {
+	port := flagPort
+	src := "--port"
+	if v := strings.TrimSpace(os.Getenv(PortEnv)); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return 0, fmt.Errorf("%s=%q is not a port number", PortEnv, v)
+		}
+		port, src = n, PortEnv
+	}
+	if port < 0 || port > 65535 {
+		return 0, fmt.Errorf("%s %d is out of range (1-65535)", src, port)
+	}
+	return port, nil
 }
 
 // Ensure returns a client for the master. If none answers it waits for a standby to be promoted (the
@@ -75,15 +103,35 @@ func Ensure(o Options) (*Client, error) {
 	if o.Size <= 0 {
 		o.Size = GroupSize
 	}
+	if p, err := ResolvePort(o.Port); err != nil {
+		return nil, err
+	} else {
+		o.Port = p
+	}
 	deadline := time.Now().Add(o.Wait)
 	started := false
 	for {
 		if st, err := Find(); err == nil {
+			// A master already runs: use it. Never start a second one on another port.
+			if o.Port > 0 && st.Port != o.Port && o.Force {
+				logf("orchestrator (pid %d) listens on port %d; --force: stopping it to restart on port %d", st.PID, st.Port, o.Port)
+				if err := ClientFor(st).Stop(); err != nil {
+					return nil, fmt.Errorf("could not stop the running orchestrator: %w", err)
+				}
+				continue
+			}
+			if o.Port > 0 && st.Port != o.Port {
+				return nil, fmt.Errorf("an edgeai orchestrator (pid %d) is already running on port %d, not the requested port %d. "+
+					"Drop --port / %s to use it, or add --force to stop it and restart on port %d", st.PID, st.Port, o.Port, PortEnv, o.Port)
+			}
 			// Long timeout: a command may wait for page loads, an Allow prompt, or a Power BI model read of minutes.
 			return &Client{St: st, http: &http.Client{Timeout: 20 * time.Minute}}, nil
 		}
 		if !started && LiveNodes() == 0 {
-			if err := SpawnNode(o.Idle, o.Size); err != nil {
+			if o.Port > 0 && !portFree(o.Port) {
+				return nil, fmt.Errorf("port %d is already in use by another program; choose another with --port or %s", o.Port, PortEnv)
+			}
+			if err := SpawnNode(o.Idle, o.Size, o.Port); err != nil {
 				return nil, err
 			}
 			started = true

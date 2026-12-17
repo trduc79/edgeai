@@ -65,6 +65,7 @@ A flag can go before or after the command. A value goes in the next argument, or
 | `--allow-eval` | `-E` | `EDGE_ALLOW_EVAL=1` | Expose `edge_evaluate` over MCP |
 | `--on-dialog accept\|dismiss\|leave` | `-D` | `EDGEAI_ON_DIALOG` | How to answer JavaScript dialogs an action opens |
 | `--foreground` | `-g` | | `serve`: run in this window instead of in the background |
+| `--port <n>` | | `EDGEAI_PORT` | `serve`: port of the master's API (default: any free port). The env var overrides the flag. A running orchestrator is reused; if it listens on another port the command fails instead of starting a second one (add `--force` to stop it and restart on the new port) |
 | `--idle <duration>` | `-I` | | `serve`: stop after this long idle (default `0` = never, e.g. `30m`) |
 | `--version` | `-v` | | Print the version |
 | `--json` | `-j` | | Structured output instead of a transcript (Teams, Outlook, Power BI) |

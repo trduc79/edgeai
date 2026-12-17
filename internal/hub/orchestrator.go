@@ -124,6 +124,7 @@ type Node struct {
 	Version string
 	Commit  string // git commit this process was built from (shown in the portal; differing ones are flagged)
 	Size    int    // group size (default GroupSize)
+	Port    int    // port the master's API listens on (0 = any free port)
 
 	NoSpawn bool // tests: never start real processes
 	ID      int  // identity in the group (default: the process id); tests give in-process nodes their own
@@ -386,9 +387,9 @@ func (n *Node) master(lk *fileLock) (demoted bool, err error) {
 	}
 	_ = os.WriteFile(holderPath(), []byte(strconv.Itoa(os.Getpid())), 0o600) // who holds the lock (the lock file itself is unreadable)
 	defer m.shutdown()                                                       // also stops the portal
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", n.Port))
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("orchestrator cannot listen on port %d: %w", n.Port, err)
 	}
 	port := ln.Addr().(*net.TCPAddr).Port
 	st := State{PID: os.Getpid(), Port: port, Token: m.token, Started: time.Now(), Idle: n.Idle.String(), Version: n.Version, Commit: n.Commit}
@@ -490,7 +491,7 @@ func (m *master) topUp() {
 	}
 	m.spawned = time.Now()
 	for i := 0; i < missing; i++ {
-		if err := SpawnNode(m.node.Idle, m.node.Size); err != nil {
+		if err := SpawnNode(m.node.Idle, m.node.Size, m.node.Port); err != nil {
 			logf("could not start a standby: %v", err)
 		}
 	}

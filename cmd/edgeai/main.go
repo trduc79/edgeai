@@ -60,6 +60,9 @@ Usage: edgeai [global flags] <command> [args]
 Orchestrator (every edgeai of a user shares ~/.edgeai; 3 processes, one master, the others take over if it dies):
   serve                       start the group (any command also starts it when none runs). --idle 30m = stop
                               after inactivity (default 0 = never); --nodes N group size; --foreground = run one node here
+                              --port N (EDGEAI_PORT overrides) = port of the master's API (default: any free port).
+                              A running orchestrator is reused; if it listens elsewhere that is an error,
+                              unless --force: then it is stopped and restarted on the new port
   stop                        clean stop of the whole group (Edge and its tabs stay open)
   session                     master pid, nodes alive, running profiles
   portal                      open the web portal: overview, caches (read / purge), playground for tabs
@@ -296,6 +299,7 @@ func main() {
 	hubProfile := fs.String("use", os.Getenv("EDGEAI_PROFILE"), "")
 	noOpen := fs.Bool("no-open", false, "")
 	nodes := fs.Int("nodes", hub.GroupSize, "")
+	portFlag := fs.Int("port", 0, "")
 	showVersion := fs.Bool("version", false, "")
 	account := fs.String("account", "", "")
 	since := fs.String("since", "", "")
@@ -374,12 +378,16 @@ func main() {
 	opts := cdp.Options{Endpoint: *endpoint, UserDataDir: *udd, Channel: *channel}
 	browser.MigrateLegacyState()
 	spec, haveSpec := hub.FromOptions(opts)
-	hopts := hub.Options{Idle: *idle, Size: *nodes}
+	port, err := hub.ResolvePort(*portFlag) // EDGEAI_PORT overrides --port
+	if err != nil {
+		fail(err)
+	}
+	hopts := hub.Options{Idle: *idle, Size: *nodes, Port: port, Force: *force}
 
 	switch cmd {
 	case "serve":
 		if *foreground { // one process of the group: standby, or master while it holds the lock
-			n := &hub.Node{Idle: *idle, Version: version, Commit: buildCommit(), Size: *nodes}
+			n := &hub.Node{Idle: *idle, Version: version, Commit: buildCommit(), Size: *nodes, Port: port}
 			if err := n.Run(); err != nil {
 				fmt.Fprintln(os.Stderr, "Error:", err)
 				os.Exit(1)
