@@ -14,7 +14,7 @@ import (
 
 // RemoteInput is one input event.
 type RemoteInput struct {
-	Kind   string  `json:"kind"`   // click | move | wheel | key
+	Kind   string  `json:"kind"`   // click | move | wheel | key | text
 	X      float64 `json:"x"`      // 0-1 across the image
 	Y      float64 `json:"y"`      // 0-1 down the image
 	Button string  `json:"button"` // left (default) | right | middle
@@ -22,6 +22,7 @@ type RemoteInput struct {
 	DY     float64 `json:"dy"`     // wheel: CSS pixels, positive scrolls down
 	DX     float64 `json:"dx"`
 	Key    string  `json:"key"` // key: a key or chord such as "a", "Enter", "Control+A"
+	Text   string  `json:"text"` // text: inserted as typed text (paste, accents, IME)
 	Mods   int     `json:"mods"`
 }
 
@@ -30,6 +31,12 @@ func (b *Browser) Remote(tab string, ev RemoteInput) (string, error) {
 	sid, _, err := b.On(tab)
 	if err != nil {
 		return "", err
+	}
+	if ev.Kind == "text" {
+		if ev.Text == "" || len(ev.Text) > 32000 {
+			return "", errors.New("no text, or too long")
+		}
+		return fmt.Sprintf("text (%d chars)", len([]rune(ev.Text))), b.CallWatch(sid, "Input.insertText", map[string]any{"text": ev.Text}, nil)
 	}
 	if ev.Kind == "key" {
 		return "key " + ev.Key, b.remoteKey(sid, ev.Key)
