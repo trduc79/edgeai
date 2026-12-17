@@ -135,6 +135,7 @@ func (b *Browser) cast(tab string, quality, maxWidth int) (*screencast, error) {
 	if quality <= 0 || quality > 100 {
 		quality = 50
 	}
+	b.keepAwake(sid)
 	v, _ := b.casts.LoadOrStore(tid, &screencast{})
 	sc := v.(*screencast)
 
@@ -235,5 +236,28 @@ func (b *Browser) castJanitor(sc *screencast) {
 			return
 		}
 		sc.mu.Unlock()
+	}
+}
+
+// keepAwake makes a tab that is being watched or remote-controlled render even when its window is
+// minimized or covered. Edge then reports the page as hidden and paints no frames: the screencast goes
+// silent and an input event (a wheel turn, a click) is never handled, because the renderer only handles
+// input when it produces a frame. Focus emulation makes the page count as visible and focused without
+// restoring or raising the window. It is per session and kept for the session's life.
+func (b *Browser) keepAwake(sid string) {
+	b.mu.Lock()
+	if b.awake == nil {
+		b.awake = map[string]bool{}
+	}
+	done := b.awake[sid]
+	b.awake[sid] = true
+	b.mu.Unlock()
+	if done {
+		return
+	}
+	if err := b.Call(sid, "Emulation.setFocusEmulationEnabled", map[string]any{"enabled": true}, nil); err != nil {
+		b.mu.Lock()
+		delete(b.awake, sid) // try again on the next request
+		b.mu.Unlock()
 	}
 }

@@ -32,6 +32,7 @@ func (b *Browser) Remote(tab string, ev RemoteInput) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	b.keepAwake(sid)
 	if ev.Kind == "text" {
 		if ev.Text == "" || len(ev.Text) > 32000 {
 			return "", errors.New("no text, or too long")

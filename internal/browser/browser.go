@@ -55,6 +55,7 @@ type core struct {
 	ev       *events
 	enabled  map[string]bool   // sessionId -> feedback domains enabled
 	pump     map[string]bool   // sessionId -> page is hidden: force frames while waiting (Teams)
+	awake    map[string]bool   // sessionId -> focus emulation is on, so a minimized or covered tab keeps rendering (mirror.go)
 	leases   leaseBook
 	casts    sync.Map          // targetId -> *screencast (mirror.go)
 
