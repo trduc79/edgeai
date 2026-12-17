@@ -60,6 +60,7 @@ type State struct {
 	Started time.Time `json:"started"`
 	Idle    string    `json:"idle"`
 	Version string    `json:"version"`
+	Commit  string    `json:"commit,omitempty"` // git commit the master was built from
 	Portal  int       `json:"portal,omitempty"`      // port of the web portal
 	PortalCode string `json:"portalCode,omitempty"` // login code for it (not the API token)
 }
@@ -120,6 +121,7 @@ type Listing struct {
 type Node struct {
 	Idle    time.Duration // master: stop the whole group after this long without a request (0 = never)
 	Version string
+	Commit  string // git commit this process was built from (shown in the portal; differing ones are flagged)
 	Size    int // group size (default GroupSize)
 
 	NoSpawn bool // tests: never start real processes
@@ -174,8 +176,23 @@ func stopMarker() string { return filepath.Join(Dir(), "stopped") }
 func (n *Node) beat() {
 	_ = os.MkdirAll(nodesDir(), 0o700)
 	p := filepath.Join(nodesDir(), strconv.Itoa(n.id())+".json")
-	raw, _ := json.Marshal(map[string]any{"pid": n.id(), "started": n.started, "version": n.Version})
+	raw, _ := json.Marshal(map[string]any{"pid": n.id(), "started": n.started, "version": n.Version, "commit": n.Commit})
 	_ = os.WriteFile(p, raw, 0o600)
+}
+
+// beatInfo is what a node writes into its heartbeat file.
+type beatInfo struct {
+	Started time.Time `json:"started"`
+	Version string    `json:"version"`
+	Commit  string    `json:"commit"`
+}
+
+func readBeat(pid int) (b beatInfo) {
+	raw, err := os.ReadFile(filepath.Join(nodesDir(), strconv.Itoa(pid)+".json"))
+	if err == nil {
+		_ = json.Unmarshal(raw, &b)
+	}
+	return b
 }
 
 func (n *Node) forget() { _ = os.Remove(filepath.Join(nodesDir(), strconv.Itoa(n.id())+".json")) }
@@ -340,6 +357,7 @@ type master struct {
 	stop     chan struct{}
 	once     sync.Once
 	spawned  time.Time
+	reloading atomic.Bool // a portal "reload" is rolling the group over
 	started  time.Time
 	portal   *http.Server
 }
@@ -368,7 +386,7 @@ func (n *Node) master(lk *fileLock) (demoted bool, err error) {
 		return false, err
 	}
 	port := ln.Addr().(*net.TCPAddr).Port
-	st := State{PID: os.Getpid(), Port: port, Token: m.token, Started: time.Now(), Idle: n.Idle.String(), Version: n.Version}
+	st := State{PID: os.Getpid(), Port: port, Token: m.token, Started: time.Now(), Idle: n.Idle.String(), Version: n.Version, Commit: n.Commit}
 	if pp, code, err := m.startPortal(); err == nil {
 		st.Portal, st.PortalCode = pp, code
 	} else {
@@ -503,7 +521,7 @@ func (m *master) handler(port int) http.Handler {
 		}
 		writeJSON(w, map[string]any{"pid": os.Getpid(), "role": "master", "nodes": LiveNodes(), "groupSize": m.node.Size,
 			"profiles": names, "requests": m.requests, "idleFor": time.Since(m.last).Round(time.Second).String(),
-			"idleTimeout": m.node.Idle.String(), "version": m.node.Version})
+			"idleTimeout": m.node.Idle.String(), "version": m.node.Version, "commit": m.node.Commit})
 	})
 	mux.HandleFunc("/profiles", func(w http.ResponseWriter, r *http.Request) {
 		m.touch()

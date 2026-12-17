@@ -32,7 +32,19 @@ try {
     Move-Item $Out $old -Force
     $moved = $true
   }
-  go build -trimpath -ldflags "-s -w" -o $Out ./cmd/edgeai
+  # Stamp the git commit into the exe (shown in the portal, so a process left on an older build stands out).
+  # Uncommitted changes add +<time>, which keeps two local builds of one commit distinguishable.
+  $commit = 'unknown'
+  if (Get-Command git -ErrorAction SilentlyContinue) {
+    $rev = (git rev-parse --short=8 HEAD 2>$null)
+    if ($LASTEXITCODE -eq 0 -and $rev) {
+      $commit = $rev.Trim()
+      if (git status --porcelain 2>$null) { $commit += '+' + (Get-Date -Format 'MMddHHmm') }
+    }
+    $global:LASTEXITCODE = 0
+  }
+  Write-Host "Commit stamp: $commit"
+  go build -trimpath -ldflags "-s -w -X main.commit=$commit" -o $Out ./cmd/edgeai
   if ($LASTEXITCODE) {
     if ($moved -and -not (Test-Path $Out)) { Move-Item $old $Out -Force }   # keep the last good exe
     throw "go build failed"

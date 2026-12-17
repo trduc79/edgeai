@@ -11,6 +11,7 @@ package hub
 
 import (
 	"crypto/subtle"
+	"encoding/binary"
 	"errors"
 	_ "embed"
 	"encoding/json"
@@ -191,9 +192,83 @@ func (m *master) portalHandler(port int, token string) http.Handler {
 			return
 		}
 		w.Header().Set("X-Frame-Age-Ms", strconv.FormatInt(time.Since(at).Milliseconds(), 10)) // how long the page has not changed
+		w.Header().Set("X-Frame-At", strconv.FormatInt(at.UnixNano(), 10))
+		if since, _ := strconv.ParseInt(q.Get("since"), 10, 64); since == at.UnixNano() {
+			w.WriteHeader(http.StatusNoContent) // the viewer already has this frame: send nothing
+			return
+		}
 		w.Header().Set("Content-Type", "image/jpeg")
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write(jpg)
+	}))
+	// The same frames pushed: one long response, a new JPEG the moment the page changes, nothing while it is
+	// still. Each message is an 8-byte header (uint32 JPEG length, uint32 ms since the page last changed,
+	// big endian) and the JPEG; length 0 is a keep-alive that only refreshes the age. Only the newest frame
+	// is ever kept, so a slow viewer skips frames instead of queueing them.
+	mux.HandleFunc("/api/screen/stream", api(false, func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		fl, ok := w.(http.Flusher)
+		if !ok {
+			http.Error(w, "streaming is not supported", http.StatusInternalServerError)
+			return
+		}
+		m.touch()
+		lp, err := m.pick(RunRequest{Profile: q.Get("profile")})
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		quality, _ := strconv.Atoi(q.Get("q"))
+		width, _ := strconv.Atoi(q.Get("w"))
+		maxFPS, _ := strconv.Atoi(q.Get("fps"))
+		if maxFPS <= 0 || maxFPS > 60 {
+			maxFPS = 30
+		}
+		minGap := time.Second / time.Duration(maxFPS)
+		var seq uint64
+		var last time.Time
+		first := true
+		for r.Context().Err() == nil {
+			m.touch() // a watched screen is activity: it must not let the orchestrator time out
+			jpg, at, n, got, err := lp.local.B.MirrorNext(q.Get("tab"), quality, width, seq, 2*time.Second)
+			if err != nil {
+				if first {
+					http.Error(w, err.Error(), http.StatusBadGateway)
+				}
+				return // after the first frame the viewer just reconnects and sees the error
+			}
+			if !first && got {
+				if d := minGap - time.Since(last); d > 0 { // frames in between are dropped: the next call returns the newest
+					select {
+					case <-time.After(d):
+					case <-r.Context().Done():
+						return
+					}
+				}
+			}
+			if first {
+				w.Header().Set("Content-Type", "application/octet-stream")
+				w.Header().Set("Cache-Control", "no-store")
+				w.Header().Set("X-Accel-Buffering", "no")
+			}
+			first = false
+			var hdr [8]byte
+			if got {
+				binary.BigEndian.PutUint32(hdr[0:], uint32(len(jpg)))
+				seq = n
+			}
+			binary.BigEndian.PutUint32(hdr[4:], uint32(time.Since(at).Milliseconds()))
+			if _, err := w.Write(hdr[:]); err != nil {
+				return
+			}
+			if got {
+				if _, err := w.Write(jpg); err != nil {
+					return
+				}
+			}
+			fl.Flush()
+			last = time.Now()
+		}
 	}))
 	// Remote control: a click, wheel turn or key from the Screen panel, replayed in the tab. POST, so the
 	// Origin check applies like for every other action.
@@ -225,6 +300,9 @@ func (m *master) portalHandler(port int, token string) http.Handler {
 			return
 		}
 		writeJSON(w, encode(m.killNode(in.PID)))
+	}))
+	mux.HandleFunc("/api/reload", api(true, func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, encode(m.reload()))
 	}))
 	mux.HandleFunc("/api/node/promote", api(true, func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
@@ -302,6 +380,8 @@ func (m *master) info() map[string]any {
 		Alive  bool   `json:"alive"`
 		AgeSec int    `json:"ageSec"`
 		Role   string `json:"role"`
+		Commit string `json:"commit"`
+		Differs bool  `json:"differs"` // built from another commit than the master
 	}
 	nodes := []nodeInfo{}
 	ents, _ := os.ReadDir(nodesDir())
@@ -317,7 +397,14 @@ func (m *master) info() map[string]any {
 		if pid == m.node.id() {
 			role = "master"
 		}
-		nodes = append(nodes, nodeInfo{PID: pid, Alive: age < beatStale, AgeSec: int(age.Seconds()), Role: role})
+		c := readBeat(pid).Commit
+		if pid == m.node.id() {
+			c = m.node.Commit
+		}
+		if c == "" {
+			c = "unknown" // started by an edgeai from before commits were reported
+		}
+		nodes = append(nodes, nodeInfo{PID: pid, Alive: age < beatStale, AgeSec: int(age.Seconds()), Role: role, Commit: c, Differs: c != m.node.Commit})
 	}
 	sort.Slice(nodes, func(i, j int) bool { return nodes[i].PID < nodes[j].PID })
 
@@ -338,7 +425,7 @@ func (m *master) info() map[string]any {
 		l.Edge = []EdgeProfile{}
 	}
 	return map[string]any{
-		"master": map[string]any{"pid": m.node.id(), "version": m.node.Version, "requests": reqs, "idleFor": idle,
+		"master": map[string]any{"pid": m.node.id(), "version": m.node.Version, "commit": m.node.Commit, "requests": reqs, "idleFor": idle,
 			"idleTimeout": m.node.Idle.String(), "groupSize": m.node.Size, "started": m.started.Format(time.RFC3339),
 			"uptime": time.Since(m.started).Round(time.Second).String()},
 		"dir": tilde(Dir()), "cacheDir": tilde(filepath.Join(browser.StateDir(), "cache")),
@@ -397,6 +484,71 @@ func (m *master) killNode(pid int) (any, error) {
 	_ = os.Remove(filepath.Join(nodesDir(), fmt.Sprintf("%d.json", pid)))
 	logf("node %d killed from the portal", pid)
 	return map[string]any{"killed": pid, "wasMaster": false}, nil
+}
+
+// reload restarts the whole group on the exe that is on disk now (after a rebuild), without a gap: the
+// standbys are killed and come back from the new exe, one of those takes over as master, and the old
+// master leaves. The portal keeps its port and login code (portal.json), so the page just reloads.
+func (m *master) reload() (any, error) {
+	if !m.reloading.CompareAndSwap(false, true) {
+		return nil, errors.New("a reload is already running")
+	}
+	old := map[int]bool{}
+	for _, pid := range livePIDs() {
+		old[pid] = true
+	}
+	go func() {
+		defer m.reloading.Store(false)
+		self := m.node.id()
+		for pid := range old {
+			if pid != self {
+				if _, err := m.killNode(pid); err != nil {
+					logf("reload: %v", err)
+				}
+			}
+		}
+		// the master's top-up starts the replacements from the exe on disk; wait for the first one
+		fresh := 0
+		for end := time.Now().Add(45 * time.Second); fresh == 0 && time.Now().Before(end); time.Sleep(time.Second) {
+			for _, pid := range livePIDs() {
+				if !old[pid] {
+					fresh = pid
+					break
+				}
+			}
+		}
+		if fresh == 0 {
+			logf("reload: no replacement process started; keeping this master")
+			return
+		}
+		logf("reload: handing over to node %d", fresh)
+		if _, err := m.promoteNode(fresh); err != nil {
+			logf("reload: %v", err)
+			return
+		}
+		// once it has stepped down this process is only a standby on the old exe: leave, so the new master
+		// tops the group up from the new one
+		for end := time.Now().Add(20 * time.Second); m.node.isMaster.Load() && time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
+		}
+		m.node.forget()
+		logf("reload: old master %d leaves", self)
+		os.Exit(0)
+	}()
+	return map[string]any{"reloading": true, "replacing": len(old)}, nil
+}
+
+// livePIDs lists the nodes of the group with a fresh heartbeat.
+func livePIDs() []int {
+	var out []int
+	ents, _ := os.ReadDir(nodesDir())
+	for _, e := range ents {
+		var pid int
+		fmt.Sscanf(strings.TrimSuffix(e.Name(), ".json"), "%d", &pid)
+		if pid > 0 && liveNode(pid) {
+			out = append(out, pid)
+		}
+	}
+	return out
 }
 
 // promoteNode makes a standby the master: the master records the choice, steps down (back to standing

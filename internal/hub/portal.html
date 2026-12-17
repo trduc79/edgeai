@@ -38,7 +38,7 @@ html,body{height:100%;overflow:hidden}body{display:flex;flex-direction:column}
 header{flex:none;position:static}
 main{flex:1;min-height:0;max-width:none;margin:0;padding:12px 16px;display:flex;overflow:hidden}
 main>section{flex:1;min-height:0;min-width:0;display:flex}
-.hide{display:none!important}.combo{position:relative}.combo input{width:130px}.dd{position:absolute;z-index:20;left:0;top:100%;margin-top:2px;min-width:300px;max-height:260px;overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:6px;box-shadow:0 6px 18px rgba(0,0,0,.25)}.dd .opt{padding:5px 10px;cursor:pointer;white-space:nowrap}.dd .opt.on{background:var(--acc);color:#fff}.dd .opt.on .mut{color:#e8eeff}.dd .none{padding:6px 10px;color:var(--mut)}
+.hide{display:none!important}tr.warn td{background:rgba(217,83,79,.14)}tr.warn td:first-child{box-shadow:inset 3px 0 var(--bad)}.warnbox{color:var(--bad);margin:0 0 8px}code.cm{font-family:ui-monospace,Consolas,monospace;font-size:12px}.combo{position:relative}.combo input{width:130px}.dd{position:absolute;z-index:20;left:0;top:100%;margin-top:2px;min-width:300px;max-height:260px;overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:6px;box-shadow:0 6px 18px rgba(0,0,0,.25)}.dd .opt{padding:5px 10px;cursor:pointer;white-space:nowrap}.dd .opt.on{background:var(--acc);color:#fff}.dd .opt.on .mut{color:#e8eeff}.dd .none{padding:6px 10px;color:var(--mut)}
 .card{margin:0;min-height:0;min-width:0;display:flex;flex-direction:column}
 .cols,.split{flex:1;min-height:0;display:grid;gap:12px;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);grid-template-rows:minmax(0,1fr);align-items:stretch}
 .col{display:flex;flex-direction:column;gap:12px;min-height:0;min-width:0}
@@ -62,8 +62,8 @@ main>section{flex:1;min-height:0;min-width:0;display:flex}
 <section id="t-overview">
  <div class="cols">
   <div class="col">
-   <div class="card"><h2>Orchestrator</h2><div class="kv" id="master"></div></div>
-   <div class="card fill"><h2>Group (processes)</h2><div class="scroll"><table id="nodes"></table></div><p class="mut" style="margin:8px 0 0">One master holds the lock; if it dies a standby takes over and a replacement is started.</p></div>
+   <div class="card"><h2>Orchestrator</h2><div class="kv" id="master"></div><div class="row" style="margin-top:10px"><button class="b p" id="reload" title="Restart every process of the group on the exe that is on disk (after a rebuild), then reload this page">Reload app</button><span class="mut" id="reload-st">restarts the group on the latest build, then reloads this page</span></div></div>
+   <div class="card fill"><h2>Group (processes)</h2><div id="mismatch" class="warnbox hide"></div><div class="scroll"><table id="nodes"></table></div><p class="mut" style="margin:8px 0 0">One master holds the lock; if it dies a standby takes over and a replacement is started.</p></div>
   </div>
   <div class="col">
    <div class="card fill"><h2>Profiles</h2><div class="scroll"><table id="profiles"></table></div><div id="openres" class="mut"></div></div>
@@ -122,13 +122,24 @@ document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{tab=b.dataset.
 
 async function refresh(){try{info=await api('/api/info')}catch(e){$('#stamp').textContent='reconnecting… ('+e.message.slice(0,60)+')';fastUntil=Math.max(fastUntil,Date.now()+10000);return}
  $('#stamp').textContent='updated '+new Date().toLocaleTimeString();const m=info.master;
- $('#master').replaceChildren(...[['PID',m.pid],['Version',m.version],['Up for',m.uptime],['Requests',m.requests],['Idle for',m.idleFor],['Idle timeout',m.idleTimeout],['Folder',info.dir]].map(([k,v])=>el('div',{},el('span',{},k),el('b',{},String(v)))));
- table($('#nodes'),['PID','Role','Heartbeat','Actions'],info.nodes.map(n=>[String(n.pid),el('span',{class:'pill '+(n.role==='master'?'ok':'')},n.role),el('span',{class:n.alive?'ok':'bad'},n.alive?'alive ('+n.ageSec+'s ago)':'silent '+n.ageSec+'s'),el('span',{},n.role==='standby'&&n.alive?el('button',{class:'b ic up',title:'Promote: make this standby the master',onclick:()=>nodeAction('promote',n)},'\u2191'):'',n.alive?el('button',{class:'b ic x',title:n.role==='master'?'Kill the master (a standby takes over)':'Kill this standby (a replacement is started)',onclick:()=>nodeAction('kill',n)},'\u00d7'):'')]));
+ if(reloadFrom){const done=m.pid!==reloadFrom&&info.nodes.length>=m.groupSize&&info.nodes.every(n=>n.alive&&!n.differs);
+  if(done){location.reload();return}
+  if(Date.now()-reloadAt>90000){reloadFrom=0;$('#reload').disabled=false;$('#reload-st').textContent='the reload did not finish: check the group table'}}
+ $('#master').replaceChildren(...[['PID',m.pid],['Version',m.version],['Commit',m.commit||'unknown'],['Up for',m.uptime],['Requests',m.requests],['Idle for',m.idleFor],['Idle timeout',m.idleTimeout],['Folder',info.dir]].map(([k,v])=>el('div',{},el('span',{},k),el('b',{},String(v)))));
+ const odd=info.nodes.filter(n=>n.differs);$('#mismatch').classList.toggle('hide',!odd.length);$('#mismatch').textContent=odd.length?odd.length+' process'+(odd.length>1?'es run':' runs')+' a different commit than the master ('+(m.commit||'unknown')+'): '+odd.map(n=>n.pid+' ('+n.commit+')').join(', ')+'. Use Reload app.':'';
+ table($('#nodes'),['PID','Role','Commit','Heartbeat','Actions'],info.nodes.map(n=>trow(n.differs?'warn':'',[String(n.pid),el('span',{class:'pill '+(n.role==='master'?'ok':'')},n.role),el('code',{class:'cm'+(n.differs?' bad':''),title:n.differs?'differs from the master':'same as the master'},n.commit||'unknown'),el('span',{class:'pill '+(n.role==='master'?'ok':'')},n.role),el('span',{class:n.alive?'ok':'bad'},n.alive?'alive ('+n.ageSec+'s ago)':'silent '+n.ageSec+'s'),el('span',{},n.role==='standby'&&n.alive?el('button',{class:'b ic up',title:'Promote: make this standby the master',onclick:()=>nodeAction('promote',n)},'\u2191'):'',n.alive?el('button',{class:'b ic x',title:n.role==='master'?'Kill the master (a standby takes over)':'Kill this standby (a replacement is started)',onclick:()=>nodeAction('kill',n)},'\u00d7'):'')])));
  table($('#profiles'),['Name','Mode','Where','State',''],info.profiles.map(p=>[p.name,p.mode,p.where,el('span',{class:p.running?'ok':'mut'},p.running?'running':'not running'),p.running?'':el('button',{class:'b',onclick:()=>openProfile(p)},p.mode==='attach'?'Attach':'Start')]));
  table($('#leases'),['Tab','Session','Doing','Since'],info.leases.map(l=>[l.key,l.owner,l.label||'',new Date(l.since).toLocaleTimeString()]));
  const sel=$('#pg-profile'),cur=sel.value||profile;const run=info.profiles.filter(p=>p.running);
  sel.replaceChildren(...run.map(p=>el('option',{value:p.name},p.name)));if(run.some(p=>p.name===cur))sel.value=cur;profile=sel.value}
-let fastUntil=0;
+let fastUntil=0,reloadFrom=0,reloadAt=0;
+const trow=(cls,cells)=>el('tr',{class:cls},cells.map(c=>el('td',{},c)));
+async function reloadApp(){
+ if(!confirm('Restart every process of the group on the exe that is on disk, then reload this page?\n\nThe portal keeps its address and login. Profiles attached by the orchestrator are re-attached on the next command; Edge and its tabs stay open.'))return;
+ const b=$('#reload'),st=$('#reload-st');b.disabled=true;st.textContent='asking the master…';
+ try{const r=await api('/api/reload',{});if(r.error){alert(r.error);b.disabled=false;st.textContent='';return}}catch(e){alert(e.message);b.disabled=false;return}
+ reloadFrom=info.master.pid;reloadAt=Date.now();fastUntil=Date.now()+120000;st.textContent='restarting the group on the latest build…'}
+$('#reload').onclick=reloadApp;
 async function nodeAction(what,n){
  if(what==='kill'&&!confirm('Kill '+n.role+' process '+n.pid+'?'+(n.role==='master'?' The portal disconnects until a standby takes over (about a second), and a replacement standby is started.':' A replacement is started within a few seconds.')))return;
  if(what==='promote'&&!confirm('Make process '+n.pid+' the master? The current master steps down and becomes a standby.'))return;
@@ -257,16 +268,45 @@ function showFrame(src){const img=$('#pg-img');img.src=src;img.classList.remove(
 // The tab everything acts on: the box if filled, else the tab that was selected when the list was last loaded.
 // It is kept by id (an index shifts when tabs open or close), so a click never silently lands on another tab.
 let selTab='';const effTab=()=>$('#pg-tab').value.trim()||selTab;
-let live=false,liveTimer=null,inflight=false,lastBlob=null,frames=0,t0=0;
-function setLive(on){live=on;$('#sc-dot').classList.toggle('on',on);$('#sc-live-t').textContent=on?'Stop live':'Start live';clearInterval(liveTimer);
- if(on){frames=0;t0=Date.now();liveTimer=setInterval(frame,1000/parseInt($('#sc-fps').value));(loadTabs()||Promise.resolve()).finally(frame)}else $('#sc-info').textContent=''}
-async function frame(){if(!live||inflight||tab!=='play'||document.hidden)return;if(!$('#pg-profile').value){setLive(false);return}
- inflight=true;try{const p=new URLSearchParams({profile:$('#pg-profile').value,tab:effTab(),q:$('#sc-q').value,w:$('#sc-w').value});
-  const r=await fetch('/api/screen?'+p);if(!r.ok)throw new Error((await r.text()).trim());const b=await r.blob();
-  if(!live)return;const u=URL.createObjectURL(b);showFrame(u);if(lastBlob)URL.revokeObjectURL(lastBlob);lastBlob=u;frames++;
-  const age=parseInt(r.headers.get('X-Frame-Age-Ms')||'0');$('#sc-info').textContent='· live · '+Math.round(b.size/1024)+' KB/frame · '+(age<1500?'changing':'unchanged for '+Math.round(age/1000)+'s')}
+let live=false,liveTimer=null,inflight=false,lastBlob=null,frames=0,t0=0,streaming=false,streamAbort=null,streamKey="",lastAt='',pendingBlob=null,painting=false;
+// Paint at most once per display refresh: frames that arrive faster are dropped, the newest wins.
+function paint(b,age,how){pendingBlob=b;pendingInfo=[b.size,age,how];if(painting)return;painting=true;requestAnimationFrame(()=>{painting=false;if(!live||!pendingBlob)return;
+ const u=URL.createObjectURL(pendingBlob);pendingBlob=null;showFrame(u);if(lastBlob)URL.revokeObjectURL(lastBlob);lastBlob=u;frames++;info2(pendingInfo[0],pendingInfo[1],pendingInfo[2])})}
+let pendingInfo=[0,0,''];
+function info2(size,age,how){$('#sc-info').textContent='· live · '+Math.round(size/1024)+' KB/frame · '+(age<1500?'changing':'unchanged for '+Math.round(age/1000)+'s')+(how?' · '+how:'')}
+function setLive(on){live=on;$('#sc-dot').classList.toggle('on',on);$('#sc-live-t').textContent=on?'Stop live':'Start live';clearInterval(liveTimer);if(streamAbort)streamAbort.abort();
+ if(on){frames=0;t0=Date.now();lastAt='';liveTimer=setInterval(watch,1000);(loadTabs()||Promise.resolve()).finally(watch)}else $('#sc-info').textContent=''}
+// Every second: keep one stream open while the Screen is visible, close it (the browser stops painting) when not.
+function watch(){if(!live)return;const show=tab==='play'&&!document.hidden;
+ if(!show){if(streamAbort)streamAbort.abort();return}
+ if(!$('#pg-profile').value){setLive(false);return}
+ if(streaming&&streamKey!==skey()){streamAbort.abort();return}
+ if(!streaming)stream()}
+// Frames are pushed by the server: 8-byte header (JPEG length, ms since the page last changed) + JPEG.
+const skey=()=>[$("#pg-profile").value,effTab(),$("#sc-q").value,$("#sc-w").value,$("#sc-fps").value].join("|");
+async function stream(){streaming=true;streamKey=skey();const ac=new AbortController();streamAbort=ac;let fell=false;
+ try{const p=new URLSearchParams({profile:$('#pg-profile').value,tab:effTab(),q:$('#sc-q').value,w:$('#sc-w').value,fps:$('#sc-fps').value});
+  const r=await fetch('/api/screen/stream?'+p,{signal:ac.signal});if(!r.ok)throw new Error((await r.text()).trim());
+  if(!r.body){fell=true;throw new Error('no streaming support')}
+  const rd=r.body.getReader();let buf=new Uint8Array(0);
+  for(;;){const {done,value}=await rd.read();if(done)break;
+   const n=new Uint8Array(buf.length+value.length);n.set(buf);n.set(value,buf.length);buf=n;
+   for(;;){if(buf.length<8)break;const dv=new DataView(buf.buffer,buf.byteOffset),len=dv.getUint32(0),age=dv.getUint32(4);
+    if(buf.length<8+len)break;
+    if(len>0)paint(new Blob([buf.slice(8,8+len)],{type:'image/jpeg'}),age,'push');else info2(lastBlobSize(),age,'push');
+    buf=buf.slice(8+len)}}}
+ catch(e){if(!ac.signal.aborted)$('#sc-info').textContent='· '+e.message.slice(0,140)}
+ finally{streaming=false;if(fell&&live)pollLoop()}}
+const lastBlobSize=()=>pendingInfo[0];
+// Fallback when the browser cannot stream a response: poll, but a frame the viewer already has is not sent again (204).
+async function frame(){if(!live||inflight||streaming||tab!=='play'||document.hidden)return;if(!$('#pg-profile').value){setLive(false);return}
+ inflight=true;try{const p=new URLSearchParams({profile:$('#pg-profile').value,tab:effTab(),q:$('#sc-q').value,w:$('#sc-w').value,since:lastAt});
+  const r=await fetch('/api/screen?'+p);if(r.status===204){info2(lastBlobSize(),parseInt(r.headers.get('X-Frame-Age-Ms')||'0'),'poll');return}
+  if(!r.ok)throw new Error((await r.text()).trim());lastAt=r.headers.get('X-Frame-At')||'';const b=await r.blob();
+  if(!live)return;paint(b,parseInt(r.headers.get('X-Frame-Age-Ms')||'0'),'poll')}
  catch(e){$('#sc-info').textContent='· '+e.message.slice(0,140)}finally{inflight=false}}
+function pollLoop(){clearInterval(liveTimer);liveTimer=setInterval(frame,1000/parseInt($('#sc-fps').value));frame()}
 $('#sc-live').onclick=()=>setLive(!live);
-['#sc-fps'].forEach(i=>$(i).onchange=()=>{if(live)setLive(true)});
+['#sc-fps','#sc-q','#sc-w'].forEach(i=>$(i).onchange=()=>{if(live)setLive(true)});
 let ticks=0;refresh();setInterval(()=>{ticks++;if(tab==='overview'&&(Date.now()<fastUntil||ticks%5===0))refresh()},1000);
 </script></body></html>

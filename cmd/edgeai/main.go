@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -20,6 +21,37 @@ import (
 )
 
 var version = "0.6.0"
+
+// commit is the git commit this exe was built from; build.ps1 sets it (-X main.commit=...). Without it
+// (go build, go run) it falls back to what Go stamped into the binary.
+var commit = ""
+
+func buildCommit() string {
+	if commit != "" {
+		return commit
+	}
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		rev, dirty := "", false
+		for _, s := range bi.Settings {
+			switch s.Key {
+			case "vcs.revision":
+				rev = s.Value
+			case "vcs.modified":
+				dirty = s.Value == "true"
+			}
+		}
+		if len(rev) > 8 {
+			rev = rev[:8]
+		}
+		if rev != "" {
+			if dirty {
+				rev += "+local"
+			}
+			return rev
+		}
+	}
+	return "unknown"
+}
 
 const usage = `edgeai %s - drive your existing Edge (real profile) over CDP, no extension.
 
@@ -347,7 +379,7 @@ func main() {
 	switch cmd {
 	case "serve":
 		if *foreground { // one process of the group: standby, or master while it holds the lock
-			n := &hub.Node{Idle: *idle, Version: version, Size: *nodes}
+			n := &hub.Node{Idle: *idle, Version: version, Commit: buildCommit(), Size: *nodes}
 			if err := n.Run(); err != nil {
 				fmt.Fprintln(os.Stderr, "Error:", err)
 				os.Exit(1)

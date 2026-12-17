@@ -35,6 +35,8 @@ type screencast struct {
 	width   int
 	frame   []byte
 	at      time.Time
+	seq     uint64        // counts frames, never reset: a streaming viewer asks for "newer than N"
+	changed chan struct{} // closed (and replaced) when a frame arrives or the run ends; wakes streaming viewers
 	ready   chan struct{} // closed by the first frame of this run
 	lastReq time.Time
 	unsub   func()
@@ -46,6 +48,7 @@ func (sc *screencast) stopLocked() {
 		return
 	}
 	sc.running = false
+	sc.bumpLocked()
 	if sc.unsub != nil {
 		sc.unsub()
 		sc.unsub = nil
@@ -62,17 +65,72 @@ func (sc *screencast) stopLocked() {
 	}
 }
 
+// bumpLocked wakes everyone waiting for the next frame (the caller holds mu).
+func (sc *screencast) bumpLocked() {
+	if sc.changed != nil {
+		close(sc.changed)
+	}
+	sc.changed = make(chan struct{})
+}
+
 // Mirror returns the newest JPEG frame of a tab and when the page last changed (a page that is not
 // changing keeps its last frame), starting a screencast for the tab if none runs. quality is 1-100,
 // maxWidth caps the frame width in pixels (0 = as is).
 func (b *Browser) Mirror(tab string, quality, maxWidth int) ([]byte, time.Time, error) {
-	sid, tid, err := b.On(tab)
+	sc, err := b.cast(tab, quality, maxWidth)
 	if err != nil {
 		return nil, time.Time{}, err
 	}
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+	if sc.frame == nil {
+		return nil, time.Time{}, errors.New("no frame yet")
+	}
+	return sc.frame, sc.at, nil
+}
+
+// MirrorNext is Mirror for a streaming viewer: it returns the newest frame once it is newer than
+// after (a seq from an earlier call; 0 asks for whatever is there), or ok=false after wait with no new
+// frame (the page is not changing; at is still when it last did). Calling it in a loop keeps the
+// screencast alive and costs nothing while the page is still.
+func (b *Browser) MirrorNext(tab string, quality, maxWidth int, after uint64, wait time.Duration) (jpg []byte, at time.Time, seq uint64, ok bool, err error) {
+	deadline := time.NewTimer(wait)
+	defer deadline.Stop()
+	for {
+		sc, err := b.cast(tab, quality, maxWidth)
+		if err != nil {
+			return nil, time.Time{}, after, false, err
+		}
+		sc.mu.Lock()
+		if sc.frame != nil && sc.seq > after {
+			jpg, at, seq = sc.frame, sc.at, sc.seq
+			sc.mu.Unlock()
+			return jpg, at, seq, true, nil
+		}
+		if sc.changed == nil {
+			sc.changed = make(chan struct{})
+		}
+		ch, quiet, conn := sc.changed, sc.at, sc.conn
+		sc.mu.Unlock()
+		select {
+		case <-ch: // a frame, or the run ended (cast starts a new one)
+		case <-deadline.C:
+			return nil, quiet, after, false, nil
+		case <-conn.Done():
+			return nil, time.Time{}, after, false, errors.New("the browser connection closed")
+		}
+	}
+}
+
+// cast returns the tab's running screencast with a first frame, starting it if needed.
+func (b *Browser) cast(tab string, quality, maxWidth int) (*screencast, error) {
+	sid, tid, err := b.On(tab)
+	if err != nil {
+		return nil, err
+	}
 	conn, err := b.Connect()
 	if err != nil {
-		return nil, time.Time{}, err
+		return nil, err
 	}
 	if quality <= 0 || quality > 100 {
 		quality = 50
@@ -113,6 +171,8 @@ func (b *Browser) Mirror(tab string, quality, maxWidth int) ([]byte, time.Time, 
 			sc.mu.Lock()
 			if sc.ready == ready { // still the run this handler belongs to
 				sc.frame, sc.at = jpg, time.Now()
+				sc.seq++
+				sc.bumpLocked()
 			}
 			sc.mu.Unlock()
 			once.Do(func() { close(ready) })
@@ -134,7 +194,7 @@ func (b *Browser) Mirror(tab string, quality, maxWidth int) ([]byte, time.Time, 
 		if err != nil {
 			sc.stopLocked()
 			sc.mu.Unlock()
-			return nil, time.Time{}, err
+			return nil, err
 		}
 		go b.castJanitor(sc)
 	}
@@ -145,17 +205,12 @@ func (b *Browser) Mirror(tab string, quality, maxWidth int) ([]byte, time.Time, 
 		select {
 		case <-ready:
 		case <-time.After(castFirst):
-			return nil, time.Time{}, errors.New("no frame: the browser paints nothing for this tab (it is probably hidden behind another tab or the window is minimized; select the tab in the browser)")
+			return nil, errors.New("no frame: the browser paints nothing for this tab (it is probably hidden behind another tab or the window is minimized; select the tab in the browser)")
 		case <-conn.Done():
-			return nil, time.Time{}, errors.New("the browser connection closed")
+			return nil, errors.New("the browser connection closed")
 		}
 	}
-	sc.mu.Lock()
-	defer sc.mu.Unlock()
-	if sc.frame == nil {
-		return nil, time.Time{}, errors.New("no frame yet")
-	}
-	return sc.frame, sc.at, nil
+	return sc, nil
 }
 
 // castJanitor stops an idle screencast, or one whose connection ended.
