@@ -245,6 +245,45 @@ func tools(run cmds.Runner, allowEval bool) []tool {
 				"account": pAccount, "tab": pTab}, "text"),
 			teams("find", func(a args, r *cmds.Request) { withArg("text")(a, r); r.Chats = int(a.num("chats", 0)) })},
 	)
+	slackCmd := func(sub string, build func(a args, r *cmds.Request)) func(a args) (any, error) {
+		return do(func(a args) cmds.Request {
+			r := cmds.Request{Cmd: "slack", Args: []string{sub}, Since: a.str("since"),
+				Pages: int(a.num("pages", 0)), Limit: int(a.num("limit", 0)), Preserve: a.boolean("preserveReadStatus")}
+			build(a, &r)
+			return r
+		})
+	}
+	ts = append(ts,
+		tool{"slack_channels", "Slack (web, read-only): list the sidebar: channels and DMs with stable id, kind, section, unread, muted. " +
+			"Needs a Slack tab open and signed in (edgeai slack open). Never launches the desktop app.",
+			schema(map[string]any{"filter": desc(pStr, "Only names or sections containing this (case/accent-insensitive)"),
+				"limit": desc(pNum, "Max rows (default 100)"), "tab": pTab}),
+			slackCmd("channels", withArg("filter"))},
+		tool{"slack_read", "Slack (web, read-only): open a channel or DM and return its messages as a transcript (time, author, text, attachments, files, reactions). " +
+			"A message with replies shows its thread id; pass it as thread to read the whole thread. Loads older history by scrolling up. Omit channel to read the one open now.",
+			schema(map[string]any{"channel": desc(pStr, "Channel or DM: name or id (C..., D...) from slack_channels"),
+				"limit":  desc(pNum, "Newest N messages (default 50; 500 with since)"),
+				"since":  desc(pStr, "Load back to this date: 2025-01-31, 2025-01-31T09:00, or an age like 7d, 12h, 2w"),
+				"pages":  desc(pNum, "Extra 'scroll up' loads of older history"),
+				"json":   desc(pBool, "Structured JSON instead of a transcript"),
+				"thread": desc(pStr, "Thread id (the message ts): read that thread (root and replies)"),
+				"preserveReadStatus": desc(pBool, "Opening a conversation marks it read in Slack. true: if it was unread, mark it unread again afterwards (from its first unread message)"), "tab": pTab}),
+			slackCmd("read", func(a args, r *cmds.Request) {
+				withArg("channel")(a, r)
+				r.JSON, r.Thread = a.boolean("json"), a.str("thread")
+			})},
+		tool{"slack_search", "Slack (web, read-only): use the Slack search box and return message hits (channel, channelId, author, time, text, id). " +
+			"Reaches channels that are not in the sidebar; use slack_find to scan recent sidebar conversations exhaustively.",
+			schema(map[string]any{"query": desc(pStr, "Slack search query (supports from:, in:, before:, after: modifiers)"),
+				"limit": desc(pNum, "Max results (default 25)"), "tab": pTab}, "query"),
+			slackCmd("search", withArg("query"))},
+		tool{"slack_find", "Slack (web, read-only): scan the latest messages of the most recent sidebar channels and DMs for text (case- and accent-insensitive). " +
+			"Slower than slack_search but does not depend on Slack's search index.",
+			schema(map[string]any{"text": pStr, "chats": desc(pNum, "How many sidebar conversations to scan (default 10)"),
+				"since": desc(pStr, "Only messages since: 2025-01-31 or 7d"), "limit": desc(pNum, "Max hits (default 30)"),
+				"preserveReadStatus": desc(pBool, "Mark conversations that were unread unread again after scanning them"), "tab": pTab}, "text"),
+			slackCmd("find", func(a args, r *cmds.Request) { withArg("text")(a, r); r.Chats = int(a.num("chats", 0)) })},
+	)
 	pMailbox := desc(pStr, "Words from the mailbox (email address) whose folder section to open when it is collapsed. Default: the first mailbox below Favorites.")
 	pMailAccount := desc(pStr, `"work" (outlook.cloud.microsoft, outlook.office.com) or "personal" (outlook.live.com). Only needed when both are open.`)
 	pFolder := desc(pStr, `Folder to open first: index from mail_folders, or a name such as "Inbox", "Sent Items" or "Parent/Child". Omit for the open folder.`)

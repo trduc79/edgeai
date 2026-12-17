@@ -14,6 +14,7 @@ import (
 	"edgeai/internal/browser"
 	"edgeai/internal/browser/outlook"
 	"edgeai/internal/browser/powerbi"
+	"edgeai/internal/browser/slack"
 	"edgeai/internal/browser/teams"
 )
 
@@ -34,13 +35,14 @@ type Request struct {
 	OnDialog string   `json:"onDialog,omitempty"` // accept | dismiss | leave
 
 	// teams
-	Account string `json:"account,omitempty"` // personal | work
-	Since   string `json:"since,omitempty"`   // 2025-01-31 | 7d | 12h
-	Pages   int    `json:"pages,omitempty"`   // extra loads of older history
-	Kind    string `json:"kind,omitempty"`    // search results tab: messages | people | files ...
-	Chats   int    `json:"chats,omitempty"`   // find: recent chats to scan
-	JSON    bool   `json:"json,omitempty"`    // structured output instead of a transcript
-	Thread  string `json:"thread,omitempty"`  // read: a channel post id, to read its whole thread
+	Account  string `json:"account,omitempty"`            // personal | work
+	Since    string `json:"since,omitempty"`              // 2025-01-31 | 7d | 12h
+	Pages    int    `json:"pages,omitempty"`              // extra loads of older history
+	Kind     string `json:"kind,omitempty"`               // search results tab: messages | people | files ...
+	Chats    int    `json:"chats,omitempty"`              // find: recent chats to scan
+	JSON     bool   `json:"json,omitempty"`               // structured output instead of a transcript
+	Thread   string `json:"thread,omitempty"`             // read: a channel post id, to read its whole thread
+	Preserve bool   `json:"preserveReadStatus,omitempty"` // slack read/find: mark an unread conversation unread again afterwards
 
 	// bookmarks
 	Profile string `json:"profile,omitempty"` // profile folder, e.g. Default, "Profile 1"
@@ -268,6 +270,8 @@ func Run(b *browser.Browser, r Request) (any, error) {
 		return b.Eval(r.Tab, code, r.Max)
 	case "teams":
 		return runTeams(b, r)
+	case "slack":
+		return runSlack(b, r)
 	case "mail":
 		return runMail(b, r)
 	case "powerbi":
@@ -317,6 +321,39 @@ func runTeams(b *browser.Browser, r Request) (any, error) {
 		return tc.TeamsFind(o, rest)
 	}
 	return nil, fmt.Errorf("teams: unknown subcommand %q (status, open, chats, read, search, find)", sub)
+}
+
+// runSlack handles `slack <sub> [args]` (Slack on the web, read-only).
+func runSlack(b *browser.Browser, r Request) (any, error) {
+	since, err := browser.ParseSince(r.Since)
+	if err != nil {
+		return nil, err
+	}
+	sc := slack.New(b)
+	o := slack.Opts{Tab: r.Tab, Limit: r.Limit, Since: since, Pages: r.Pages, Chats: r.Chats, Thread: r.Thread, Preserve: r.Preserve}
+	sub, rest := arg(r, 0), ""
+	if len(r.Args) > 1 {
+		rest = strings.Join(r.Args[1:], " ")
+	}
+	switch sub {
+	case "", "status":
+		return sc.Status(o)
+	case "open":
+		return sc.Open(rest)
+	case "channels":
+		return sc.Channels(o, rest)
+	case "read":
+		log, err := sc.Read(o, rest)
+		if err != nil || r.JSON {
+			return log, err
+		}
+		return log.Transcript(), nil
+	case "search":
+		return sc.Search(o, rest)
+	case "find":
+		return sc.Find(o, rest)
+	}
+	return nil, fmt.Errorf("slack: unknown subcommand %q (status, open, channels, read, search, find)", sub)
 }
 
 // runMail handles `mail <sub> [args]` (Outlook on the web helpers; only `move` changes anything, and only with Yes).

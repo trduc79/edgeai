@@ -39,7 +39,7 @@ const portalCookie = "edgeai_portal"
 var playground = map[string]bool{
 	"status": true, "tabs": true, "select": true, "open": true, "close": true, "goto": true, "back": true, "forward": true, "reload": true, "mute": true,
 	"snapshot": true, "text": true, "query": true, "click": true, "type": true, "press": true, "scroll": true,
-	"wait": true, "dialog": true, "screenshot": true, "bookmarks": true, "teams": true, "mail": true, "powerbi": true,
+	"wait": true, "dialog": true, "screenshot": true, "bookmarks": true, "teams": true, "slack": true, "mail": true, "powerbi": true,
 }
 
 func portalFile() string { return filepath.Join(Dir(), "portal.json") }

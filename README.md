@@ -21,6 +21,7 @@ Everything below works from the CLI (`edgeai <command>`) and, where an MCP tool 
 | **Run JavaScript** | Evaluate an expression or statements in the page | `eval` | `edge_evaluate` (opt-in) | Can do anything the page can | *Gathering information quickly* |
 | **Bookmarks** | List the profile's favorites (works with Edge closed); open one | `bookmarks` `bookmarks open` | `edge_bookmarks` `edge_open_bookmark` | Opening only navigates | *Bookmarks* |
 | **Microsoft Teams** (personal and work) | Open Teams; list chats and channels; read a chat, channel or whole thread; search; scan recent chats for text | `teams` `teams open` `teams chats` `teams read` `teams search` `teams find` | `teams_chats` `teams_read` `teams_search` `teams_find` | No, read-only | *Microsoft Teams* |
+| **Slack** (web, app.slack.com) | Open Slack in the browser; list channels and DMs; read a channel, DM or thread; search; scan recent conversations for text | `slack` `slack open` `slack channels` `slack read` `slack search` `slack find` | `slack_channels` `slack_read` `slack_search` `slack_find` | No, read-only | *Slack on the web* |
 | **Outlook mail** (work and personal) | Open Outlook; list folders and messages; read a message with its conversation; search; mark read/unread; flag/unflag; create a folder; move a message | `mail` `mail open` `mail folders` `mail list` `mail read` `mail search` `mail markread` `mail markunread` `mail flag` `mail unflag` `mail mkfolder` `mail move` | `mail_folders` `mail_list` `mail_read` `mail_search` `mail_mark` `mail_flag` `mail_create_folder` `mail_move` | Marking, flagging, creating a folder and moving only act with `--yes` (MCP: `confirm`); otherwise they preview. Never sends, deletes or renames | *Outlook mail* |
 | **Power BI** | Find and open bookmarked reports; list reports and pages; read a page; list slicers and change them; drill up and down; show the fields behind each visual | `powerbi` `powerbi bookmarks` `powerbi open` `powerbi pages` `powerbi read` `powerbi slicers` `powerbi slicer` `powerbi drill` `powerbi fields` | `powerbi_bookmarks` `powerbi_open` `powerbi_pages` `powerbi_read` `powerbi_slicers` `powerbi_slicer` `powerbi_drill` `powerbi_fields` | Slicers and drilling change the view only, never the saved report. No exports, no saving, no settings | *Power BI* (table below) |
 | **Session and monitor** | One "Allow" prompt per session; keep it attached across restarts; watch it from an Edge extension | `serve` `stop` `session` `portal` `profiles` `profile-open` `mcp` | `edge_profiles` `edge_open_profile` | No | *One "Allow" per session*, *Monitor from an Edge extension* |
@@ -105,7 +106,7 @@ A flag can go before or after the command. A value goes in the next argument, or
 - **Read what is on screen.** Teams, Outlook and Power BI are read from the page, so only what the app has rendered is returned (a scrolling table, an off-screen visual). The output says when it is partial.
 - **Sign in once.** The profile must already be signed in to Teams, Outlook and Power BI. Edge's Microsoft "Pick an account" screen is handled; any other sign-in step stops with `SIGN-IN NEEDED` for you to finish.
 - **Changes are explicit.** Mail changes need `--yes` and otherwise preview. Slicer and drill changes affect the view only: nothing is saved to the report. (Power BI itself may remember a user's own filter state, a setting of the report, so check a slicer with `powerbi slicers` rather than assuming it resets.)
-- **The Edge monitor extension** runs the basic browser commands (`status` through `wait`) and `teams`. It cannot run `eval`, `screenshot`, `dialog`, `mail`, `powerbi` or `bookmarks`.
+- **The Edge monitor extension** runs the basic browser commands (`status` through `wait`), `teams` and `slack`. It cannot run `eval`, `screenshot`, `dialog`, `mail`, `powerbi` or `bookmarks`.
 
 ## Why two modes?
 
@@ -296,7 +297,7 @@ Delete `.tools\` to remove it completely.
 - **Clone mode**: see `config\clone-mode.example.json`.
 - **Load the endpoint from `.env`**: `.vscode\mcp.json` runs `scripts\Start-EdgeAIMCP.ps1`, which loads the repo's `.env` (e.g. `EDGE_CDP_ENDPOINT=http://127.0.0.1:9333`) and then starts `edgeai mcp`. Variables already set in the client's `env` block or shell take precedence. Use `-EnvFile <path>` or `-AllowEval` as extra args after the script path.
 
-Tools: `edge_status, edge_tabs, edge_select_tab, edge_new_tab, edge_close_tab, edge_navigate, edge_back, edge_snapshot, edge_text, edge_query, edge_click, edge_type, edge_press, edge_scroll, edge_wait_for, edge_dialog, edge_screenshot`, the Microsoft Teams readers `teams_chats, teams_read, teams_search, teams_find` (see *Microsoft Teams*), the Outlook tools `mail_folders, mail_list, mail_search, mail_read` plus the ones that change mail only on confirmation `mail_mark, mail_flag, mail_create_folder, mail_move` (see *Outlook mail*), the Power BI tools `powerbi_bookmarks, powerbi_open, powerbi_pages, powerbi_read, powerbi_fields, powerbi_slicers, powerbi_slicer, powerbi_drill` (see *Power BI*), the bookmark tools `edge_bookmarks, edge_open_bookmark`, plus `edge_evaluate` when enabled (see below). The full list by area is in *What it supports*.
+Tools: `edge_status, edge_tabs, edge_select_tab, edge_new_tab, edge_close_tab, edge_navigate, edge_back, edge_snapshot, edge_text, edge_query, edge_click, edge_type, edge_press, edge_scroll, edge_wait_for, edge_dialog, edge_screenshot`, the Microsoft Teams readers `teams_chats, teams_read, teams_search, teams_find` (see *Microsoft Teams*), the Slack readers `slack_channels, slack_read, slack_search, slack_find` (see *Slack on the web*), the Outlook tools `mail_folders, mail_list, mail_search, mail_read` plus the ones that change mail only on confirmation `mail_mark, mail_flag, mail_create_folder, mail_move` (see *Outlook mail*), the Power BI tools `powerbi_bookmarks, powerbi_open, powerbi_pages, powerbi_read, powerbi_fields, powerbi_slicers, powerbi_slicer, powerbi_drill` (see *Power BI*), the bookmark tools `edge_bookmarks, edge_open_bookmark`, plus `edge_evaluate` when enabled (see below). The full list by area is in *What it supports*.
 
 The agent's usual loop is: `edge_snapshot` → choose a `[ref]` → `edge_click` / `edge_type` → read the feedback → snapshot again.
 
@@ -358,6 +359,31 @@ edgeai eval --file .\scripts\collect.js --max 50000
   - Errors point at **your code's** line numbers.
   - The value is capped at `--max` characters (default 20,000).
 - `eval` is always available in the CLI. For an **AI agent** over MCP it's **opt-in**: start the server with `mcp --allow-eval` (see `config\claude_desktop_config.with-eval.example.json`) or set `EDGE_ALLOW_EVAL=1`. In your real profile, page scripts can read session data, so keep it off unless you need it.
+
+## Slack on the web
+
+Read-only. It drives a Slack tab the way a person would (click a sidebar row, scroll up for older messages, use
+the search box) and parses the page; it never reads tokens or calls Slack's API. Sign in once in the profile you
+use (for example `--use OR`); the session stays in that profile.
+
+```
+edgeai slack open                              # open Slack in the browser client; sign in once if asked
+edgeai slack                                   # status: workspace, open channel, signed in
+edgeai slack channels [filter]                 # sidebar: channels and DMs with id, kind, section, unread, muted
+edgeai slack read data-engineering             # newest 50 messages as a transcript (name or id: C..., D...)
+edgeai slack read data-engineering --since 2d  # back to a date or age; --limit N, --pages N, --json
+edgeai slack read data-engineering --thread 1797495911.857039   # one thread: the id is shown on messages with replies
+edgeai slack search "from:me in:#data-incidents nuvei"          # Slack's search box (from:, in:, before:, after:)
+edgeai slack find nuvei --chats 10 --since 3d  # scan the latest messages of recent sidebar conversations
+```
+
+- **Never launches the desktop app.** Slack's "Opening Slack..." pages are skipped; the browser client at
+  `app.slack.com/client/<workspace>` is used.
+- **Opening a conversation marks it read** in Slack, as it does for a person. Nothing is posted, reacted to or edited.
+  `--preserve-read-status` (MCP `preserveReadStatus`) on `slack read` and `slack find` notes which conversations were unread
+  before and marks them unread again afterwards, from their first unread message (the one after Slack's "New" line), by
+  Alt+clicking it. It warns when it could not. Threads you open have their own read state, which is not restored.
+- Only what is in your sidebar can be named; use `slack search` (hits carry `channelId` and `id`) for the rest.
 
 ## Microsoft Teams
 Read Teams chats, channels and search results from a Teams tab that is already signed in. Both kinds of Teams run the same web app, so one set of commands covers both:

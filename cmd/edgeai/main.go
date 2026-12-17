@@ -100,6 +100,18 @@ Commands:
   eval <js> | --file x.js     run JavaScript (expression, or statements with return; await ok).
                               Prints {ok,type,value,console,error}; --max N caps the value size
 
+Slack on the web (app.slack.com, read-only; opens the browser client, never the desktop app):
+  slack [status]              which Slack tab is used, workspace, open channel, signed in
+  slack open [workspaceId]    open a Slack tab (sign in once if asked)
+  slack channels [filter]     sidebar: channels and DMs with id, kind, section, unread, muted
+  slack read [channel]        messages as a transcript; channel = name | id (C..., D...). --limit N
+                              (default 50), --since 2d, --pages N older loads, --thread <id> = one
+                              thread (the id is shown on messages that have replies), --json
+  slack search <query>        Slack search box: message hits with channel, author, time, id
+  slack find <text>           scan the recent sidebar channels/DMs for text (--chats N, --since)
+  --preserve-read-status      slack read/find: a conversation that was unread is marked unread again
+                              afterwards, from its first unread message (opening it marks it read)
+
 Microsoft Teams (personal teams.live.com/v2, work teams.cloud.microsoft), read-only:
   teams [status]              which Teams tab is used, account type, signed-in user
   teams open personal|work    open a Teams tab (sign in once if asked)
@@ -299,6 +311,7 @@ func main() {
 	hubProfile := fs.String("use", os.Getenv("EDGEAI_PROFILE"), "")
 	noOpen := fs.Bool("no-open", false, "")
 	nodes := fs.Int("nodes", hub.GroupSize, "")
+	preserveRead := fs.Bool("preserve-read-status", false, "")
 	portFlag := fs.Int("port", 0, "")
 	showVersion := fs.Bool("version", false, "")
 	account := fs.String("account", "", "")
@@ -528,7 +541,7 @@ func main() {
 
 	req := cmds.Request{Cmd: cmd, Args: rest, Tab: *tab, Force: *force, Submit: *submit, Append: *appendText,
 		Full: *full, Main: *mainOnly, Selector: *selector, Max: *maxChars, Limit: *limit, Chars: *chars, OnDialog: *onDialog,
-		Account: *account, Since: *since, Pages: *pages, Kind: *kind, Chats: *nChats, JSON: *asJSON, Thread: *thread,
+		Account: *account, Since: *since, Pages: *pages, Kind: *kind, Chats: *nChats, JSON: *asJSON, Thread: *thread, Preserve: *preserveRead,
 		Profile: *profile, NewTab: *newTab, Folder: *folder, Unread: *unread, Report: *report, Email: *loginEmail, Index: pointIndex, Text: *pointText, To: *moveTo, ToMailbox: *toMailbox, Yes: *yes, All: *all, Refresh: *refresh, Dax: *dax, Table: *tableOnly, Parent: *parent, Mailbox: *mailbox}
 	switch cmd {
 	case "eval":
@@ -606,7 +619,7 @@ var nativeHostAllow = map[string]bool{
 	"status": true, "tabs": true, "select": true, "open": true, "close": true,
 	"goto": true, "back": true, "snapshot": true, "text": true, "query": true,
 	"click": true, "type": true, "press": true, "scroll": true, "wait": true,
-	"teams": true,
+	"teams": true, "slack": true,
 }
 
 // nativeRequest is the JSON an extension sends per message.
