@@ -360,6 +360,7 @@ type master struct {
 	reloading atomic.Bool // a portal "reload" is rolling the group over
 	started  time.Time
 	portal   *http.Server
+	portalStop chan struct{} // closed with the portal, ends a background wait for the saved port
 }
 
 func (n *Node) master(lk *fileLock) (demoted bool, err error) {

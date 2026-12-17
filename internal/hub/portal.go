@@ -59,9 +59,40 @@ func (m *master) startPortal() (port int, code string, err error) {
 	if len(code) < 32 {
 		code = newToken()
 	}
+	m.portalStop = make(chan struct{})
 	var ln net.Listener
 	if prev.Port > 0 {
-		ln, err = net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", prev.Port))
+		// The master that is handing over may not have released the port yet: wait a little for it.
+		for end := time.Now().Add(5 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+			if ln, err = net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", prev.Port)); err == nil || time.Now().After(end) {
+				break
+			}
+		}
+		if ln == nil {
+			// Never move to another port: an open portal page and its bookmarks point at this one. Keep trying
+			// in the background until it is free (or this master stops).
+			logf("portal: port %d is still in use; waiting for it (%v)", prev.Port, err)
+			raw, _ := json.Marshal(map[string]any{"port": prev.Port, "code": code})
+			_ = os.WriteFile(portalFile(), raw, 0o600)
+			srv := &http.Server{Handler: m.portalHandler(prev.Port, code), ReadHeaderTimeout: 10 * time.Second}
+			m.portal = srv
+			stop := m.portalStop
+			go func() {
+				for {
+					select {
+					case <-stop:
+						return
+					case <-time.After(500 * time.Millisecond):
+					}
+					if l, e := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", prev.Port)); e == nil {
+						logf("portal: port %d is free again", prev.Port)
+						_ = srv.Serve(l)
+						return
+					}
+				}
+			}()
+			return prev.Port, code, nil
+		}
 	}
 	if ln == nil {
 		if ln, err = net.Listen("tcp", "127.0.0.1:0"); err != nil {
@@ -77,6 +108,13 @@ func (m *master) startPortal() (port int, code string, err error) {
 }
 
 func (m *master) closePortal() {
+	if m.portalStop != nil {
+		select {
+		case <-m.portalStop:
+		default:
+			close(m.portalStop)
+		}
+	}
 	if m.portal != nil {
 		_ = m.portal.Close()
 	}
@@ -288,8 +326,8 @@ func (m *master) portalHandler(port int, token string) http.Handler {
 			writeJSON(w, Response{Error: err.Error()})
 			return
 		}
-		what, err := lp.local.B.Remote(in.Tab, in.Input)
-		writeJSON(w, encode(map[string]any{"did": what}, err))
+		what, ctx, err := lp.local.B.RemoteWithContext(in.Tab, in.Input)
+		writeJSON(w, encode(map[string]any{"did": what, "ctx": ctx}, err))
 	}))
 	mux.HandleFunc("/api/node/kill", api(true, func(w http.ResponseWriter, r *http.Request) {
 		var in struct {

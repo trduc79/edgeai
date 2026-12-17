@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 )
 
 // Remote control of a tab from the portal's Screen panel: a click, wheel turn or key typed on the live
@@ -107,4 +108,34 @@ func (b *Browser) remoteKey(sid, key string) error {
 		return nil
 	}
 	return err
+}
+
+// ctxJS watches right clicks in the page. It runs after the page's own handlers (bubble phase on window): when the
+// page did not handle the click itself, it cancels the browser's native context menu (which opens in the real Edge
+// window, cannot be seen on the live picture and swallows the next click) and records what was under the pointer,
+// so the portal can show its own menu.
+const ctxJS = `(()=>{const w=window;if(!w.__eaiCtxOn){w.__eaiCtxOn=1;
+ w.addEventListener('contextmenu',e=>{const h=e.defaultPrevented,t=e.target,a=t&&t.closest?t.closest('a[href]'):null,im=t&&t.closest?t.closest('img[src]'):null;
+  if(!h)e.preventDefault();
+  w.__eaiCtx={handled:h,link:a?a.href:'',image:im?im.currentSrc||im.src:'',text:String(getSelection()||'').slice(0,4000),editable:!!(t&&(t.isContentEditable||/^(INPUT|TEXTAREA)$/.test(t.tagName)))}},false)}
+ w.__eaiCtx=null;return 1})()`
+
+// RemoteWithContext is Remote; for a right click it also returns what the page had under the pointer (see ctxJS),
+// or nil if the page could not tell.
+func (b *Browser) RemoteWithContext(tab string, ev RemoteInput) (string, map[string]any, error) {
+	if ev.Kind != "click" || ev.Button != "right" {
+		what, err := b.Remote(tab, ev)
+		return what, nil, err
+	}
+	sid, _, err := b.On(tab)
+	if err != nil {
+		return "", nil, err
+	}
+	_ = b.evalT(sid, ctxJS, nil, 3*time.Second)
+	what, err := b.Remote(tab, ev)
+	var c map[string]any
+	if err == nil {
+		_ = b.evalT(sid, "window.__eaiCtx", &c, 3*time.Second)
+	}
+	return what, c, err
 }
