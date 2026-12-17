@@ -27,7 +27,7 @@ Usage: edgeai [global flags] <command> [args]
 
 Orchestrator (every edgeai of a user shares ~/.edgeai; 3 processes, one master, the others take over if it dies):
   serve                       start the group (any command also starts it when none runs). --idle 30m = stop
-                              after inactivity, 0 = never; --nodes N group size; --foreground = run one node here
+                              after inactivity (default 0 = never); --nodes N group size; --foreground = run one node here
   stop                        clean stop of the whole group (Edge and its tabs stay open)
   session                     master pid, nodes alive, running profiles
   portal                      open the web portal: overview, caches (read / purge), playground for tabs
@@ -259,7 +259,7 @@ func main() {
 	selector := fs.String("selector", "", "")
 	onDialog := fs.String("on-dialog", os.Getenv("EDGEAI_ON_DIALOG"), "")
 	noSession := fs.Bool("no-session", false, "")
-	idle := fs.Duration("idle", 30*time.Minute, "")
+	idle := fs.Duration("idle", 0, "")
 	foreground := fs.Bool("foreground", false, "")
 	hubProfile := fs.String("use", os.Getenv("EDGEAI_PROFILE"), "")
 	noOpen := fs.Bool("no-open", false, "")

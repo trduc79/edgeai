@@ -65,7 +65,7 @@ A flag can go before or after the command. A value goes in the next argument, or
 | `--allow-eval` | `-E` | `EDGE_ALLOW_EVAL=1` | Expose `edge_evaluate` over MCP |
 | `--on-dialog accept\|dismiss\|leave` | `-D` | `EDGEAI_ON_DIALOG` | How to answer JavaScript dialogs an action opens |
 | `--foreground` | `-g` | | `serve`: run in this window instead of in the background |
-| `--idle <duration>` | `-I` | | `serve`: stop after this long idle (default 30m, `0` = never) |
+| `--idle <duration>` | `-I` | | `serve`: stop after this long idle (default `0` = never, e.g. `30m`) |
 | `--version` | `-v` | | Print the version |
 | `--json` | `-j` | | Structured output instead of a transcript (Teams, Outlook, Power BI) |
 | `--full` | `-w` | | `screenshot`: the whole page |
@@ -171,7 +171,7 @@ edgeai stop                           # clean stop of all three (Edge and your t
 MCP tools: `edge_profiles`, `edge_open_profile`. Each MCP session remembers its profile; if the master is replaced it finds the new one and carries on.
 
 - **Applies everywhere:** every command, including `edgeai mcp`, uses the orchestrator automatically. `--no-session` bypasses it and connects directly.
-- **Stops by itself** after 30 minutes without requests (`serve --idle 2h`, or `--idle 0` for never). `edgeai serve --foreground` runs one process of the group in the console. `--nodes N` changes the group size (default 3).
+- **Runs until stopped** (`edgeai stop`) by default; `serve --idle 2h` stops it after that long without requests. `edgeai serve --foreground` runs one process of the group in the console. `--nodes N` changes the group size (default 3).
 - **Several profiles at once:** the orchestrator can hold your own Edge and several clones side by side; a request goes to the profile its edgeai selected.
 - **Dialogs survive between commands:** an alert opened by `click` stays open, and a later `edgeai dialog accept` answers it.
 - **Moved:** state, leases and the Power BI cache now live in `~/.edgeai` (`EDGEAI_STATE_DIR` overrides). An existing cache in `%LOCALAPPDATA%\edgeai\cache` is moved there once. Every clone lives in `~/.edgeai/profiles/<name>` (the default of `Start-EdgeClone.ps1` too). Clones in the old `%LOCALAPPDATA%\EdgeAIControl` are still found; `edgeai profiles-migrate` shows what it would move, and `edgeai profiles-migrate --yes` closes their Edge (its own close, never killed) and moves them.
