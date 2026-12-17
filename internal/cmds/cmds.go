@@ -197,6 +197,12 @@ func Run(b *browser.Browser, r Request) (any, error) {
 		return b.Navigate(r.Tab, arg(r, 0))
 	case "back":
 		return b.Back(r.Tab)
+	case "forward":
+		return b.Forward(r.Tab)
+	case "reload":
+		return b.Reload(r.Tab)
+	case "mute":
+		return b.Mute(r.Tab, arg(r, 0) != "off")
 	case "snapshot":
 		n := r.Limit
 		if n == 0 {

@@ -53,6 +53,16 @@ main>section{flex:1;min-height:0;min-width:0;display:flex}
 @media(max-width:900px){html,body{height:auto;overflow:auto}main{display:block;overflow:visible}main>section{display:block}.cols,.split{display:block}.col{display:block}.card{margin-bottom:12px}.scroll,#cache-wrap,#tree{max-height:60vh}}
 .screen{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;background:#000;border:1px solid var(--line);border-radius:6px;overflow:hidden}
 .screen img{max-width:100%;max-height:100%;object-fit:contain;display:block}.screen .ph{color:#888;padding:20px;text-align:center}.screen{position:relative}.screen:fullscreen{border:0;border-radius:0}.screen.ctl{cursor:crosshair;outline:2px solid #d9534f;outline-offset:-2px}.screen.ctl:focus,.screen.ctl:focus-within{outline-color:#d9534f}#sc-in{position:absolute;left:0;top:0;width:1px;height:1px;opacity:0;border:0;padding:0;resize:none;pointer-events:none}.rip{position:absolute;width:22px;height:22px;margin:-11px 0 0 -11px;border:2px solid #ff5a4f;border-radius:50%;pointer-events:none;animation:rip .5s ease-out forwards}@keyframes rip{from{opacity:1;transform:scale(.4)}to{opacity:0;transform:scale(1.6)}}#sc-ctl.on{background:#d9534f;color:#fff;border-color:#d9534f}.screen:fullscreen img{width:100%;height:100%}.fsb{position:absolute;right:8px;bottom:8px;width:30px;height:30px;padding:0;border-radius:6px;border:0;background:rgba(0,0,0,.55);color:#fff;font-size:17px;line-height:30px;cursor:pointer;opacity:0;transition:opacity .15s}.screen:hover .fsb,.fsb:focus-visible,.screen:fullscreen .fsb{opacity:1}.fsb:hover{background:rgba(0,0,0,.8)}.fsb.cb{right:46px;width:auto;padding:0 10px;font-size:12px}.fsb.cb.on{opacity:1}
+.fsbar{display:none}.screen:fullscreen{flex-direction:column;align-items:stretch;justify-content:flex-start}.screen:fullscreen .fsbar{display:flex;flex-direction:column;flex:none;background:#202124;color:#e8eaed;font-size:13px;z-index:5;cursor:default}
+.screen:fullscreen img{flex:1;min-height:0;width:100%;height:auto}.screen:fullscreen .ph{margin:auto}
+.fstabs{display:flex;gap:2px;padding:6px 8px 0;overflow-x:auto;scrollbar-width:thin}
+.fstab{flex:0 1 200px;min-width:90px;max-width:220px;height:30px;display:flex;align-items:center;gap:6px;padding:0 10px;border:0;border-radius:8px 8px 0 0;background:#2d2f33;color:#bdc1c6;font:inherit;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}
+.fstab:hover{background:#3a3c40}.fstab.on{background:#35363a;color:#fff}.fstab.new{flex:none;min-width:30px;padding:0 9px;font-size:16px}
+.fsnav{display:flex;align-items:center;gap:4px;padding:6px 8px;background:#35363a}
+.fsnav button{width:30px;height:30px;padding:0;border:0;border-radius:50%;background:transparent;color:#e8eaed;font-size:16px;cursor:pointer}.fsnav button:hover{background:rgba(255,255,255,.14)}.fsnav button:disabled{opacity:.35;cursor:default}
+.fsnav input{flex:1;min-width:0;height:30px;border:1px solid transparent;border-radius:15px;padding:0 14px;background:#202124;color:#e8eaed;font:inherit;outline:0}.fsnav input:focus{border-color:#8ab4f8;box-shadow:0 0 0 1px #8ab4f8}
+.fsnav .go{width:auto;border-radius:15px;padding:0 12px;font-size:13px;background:#8ab4f8;color:#202124}.fsnav .go:hover{background:#a8c7fa}.fsmenu{position:fixed;z-index:30;min-width:170px;padding:4px;background:#35363a;border:1px solid #5f6368;border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,.5)}.fsmenu button{display:block;width:100%;text-align:left;padding:7px 12px;border:0;border-radius:5px;background:transparent;color:#e8eaed;font:inherit;cursor:pointer}.fsmenu button:hover{background:#4a4c50}.fsmenu hr{border:0;border-top:1px solid #5f6368;margin:4px 0}.fsq{right:8px;top:84px;left:auto;min-width:220px;padding:10px 12px;display:grid;grid-template-columns:auto 1fr;gap:8px 12px;align-items:center;color:#e8eaed;font-size:13px}.fsq select{background:#202124;color:#e8eaed;border:1px solid #5f6368;border-radius:6px;padding:4px 6px;font:inherit}.fsq .hint{grid-column:1/-1;color:#9aa0a6;font-size:12px}.fstab .ttl{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}.fstab .x{flex:none;width:18px;height:18px;line-height:17px;text-align:center;border-radius:50%;font-size:15px;color:#9aa0a6}.fstab .x:hover{background:rgba(255,255,255,.2);color:#fff}.fstab .mu{font-size:12px}
+.fsnav .go.key{background:#4a4c50;color:#e8eaed}.fsnav .go.key:hover{background:#5f6368}
 .live{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--mut);margin-right:6px}.live.on{background:var(--bad);animation:pulse 1.2s infinite}@keyframes pulse{50%{opacity:.35}}
 </style></head><body>
 <header><h1>edgeai portal</h1>
@@ -106,7 +116,7 @@ main>section{flex:1;min-height:0;min-width:0;display:flex}
      <label>quality <select id="sc-q"><option value="30">low</option><option value="50" selected>medium</option><option value="80">high</option></select></label>
      <label>width <select id="sc-w"><option value="800">800</option><option value="1100" selected>1100</option><option value="0">full</option></select></label>
      <span class="mut">follows the tab in the box above (else the selected one); it never switches tabs</span></div>
-    <div class="screen" id="sc-box" tabindex="0"><div class="ph" id="sc-ph">Start live to watch the browser, or run the screenshot command.</div><img id="pg-img" class="hide" alt="screen"><textarea id="sc-in" aria-label="Type into the browser tab" autocomplete="off" autocapitalize="off" spellcheck="false" tabindex="-1"></textarea><button class="fsb cb" id="sc-ctl" title="Send your clicks, scrolling and typing on the image to the browser tab">Control: off</button><button class="fsb" id="sc-fs" title="Fullscreen (double-click)" aria-label="Fullscreen">&#x26F6;</button></div>
+    <div class="screen" id="sc-box" tabindex="0"><div class="fsbar" id="fs-bar"><div class="fstabs" id="fs-tabs"></div><div class="fsmenu hide" id="fs-menu" role="menu"></div><div class="fsmenu fsq hide" id="fs-q"></div><div class="fsnav"><button id="fs-back" title="Back (Alt+Left)" aria-label="Back">&#x25C0;</button><button id="fs-fwd" title="Forward (Alt+Right)" aria-label="Forward">&#x25B6;</button><button id="fs-reload" title="Reload" aria-label="Reload">&#x27F3;</button><input id="fs-url" autocomplete="off" spellcheck="false" placeholder="Type a URL and press Enter" aria-label="Address"><button class="go" id="fs-go" title="Load the address (Enter)">Load</button><button class="go key" id="fs-esc" title="Send the Escape key to the page (the real Esc leaves fullscreen)">Esc</button><button class="go key" id="fs-qb" title="Speed, quality and width of the live picture" aria-haspopup="true">&#9881; Quality</button><button class="go key" id="fs-exit" title="Leave fullscreen">Exit</button></div></div><div class="ph" id="sc-ph">Start live to watch the browser, or run the screenshot command.</div><img id="pg-img" class="hide" alt="screen"><textarea id="sc-in" aria-label="Type into the browser tab" autocomplete="off" autocapitalize="off" spellcheck="false" tabindex="-1"></textarea><button class="fsb cb" id="sc-ctl" title="Send your clicks, scrolling and typing on the image to the browser tab">Control: off</button><button class="fsb" id="sc-fs" title="Fullscreen (double-click)" aria-label="Fullscreen">&#x26F6;</button></div>
    </div>
   </div>
  </div>
@@ -249,12 +259,12 @@ function typeFocus(){$('#sc-in').focus({preventScroll:true})}
 $('#sc-ctl').onclick=e=>{e.stopPropagation();setCtl(!ctl)};
 $('#sc-ctl').ondblclick=e=>e.stopPropagation();
 $('#sc-fs').onclick=e=>{e.stopPropagation();toggleFs()};
-$('#sc-box').ondblclick=e=>{if(!ctl)toggleFs()};
-$('#sc-box').addEventListener('click',e=>{if(!ctl||e.target.id==='sc-fs'||e.target.id==='sc-ctl')return;typeFocus();const p=imgPos(e);if(!p)return;ripple(p);sendInput({kind:'click',x:p.x,y:p.y,clicks:Math.min(e.detail||1,2),mods:mods(e)})});
-$('#sc-box').addEventListener('contextmenu',e=>{if(!ctl)return;e.preventDefault();const p=imgPos(e);if(!p)return;ripple(p);sendInput({kind:'click',x:p.x,y:p.y,button:'right',mods:mods(e)})});
-$('#sc-box').addEventListener('wheel',e=>{if(!ctl)return;const p=imgPos(e);if(!p)return;e.preventDefault();const k=e.deltaMode===1?40:e.deltaMode===2?600:1;wheelAcc+=e.deltaY*k;const now=Date.now();
+$('#sc-box').ondblclick=e=>{if(!ctl&&!e.target.closest('.fsbar'))toggleFs()};
+$('#sc-box').addEventListener('click',e=>{if(!ctl||e.target.closest('.fsbar')||e.target.id==='sc-fs'||e.target.id==='sc-ctl')return;typeFocus();const p=imgPos(e);if(!p)return;ripple(p);sendInput({kind:'click',x:p.x,y:p.y,clicks:Math.min(e.detail||1,2),mods:mods(e)})});
+$('#sc-box').addEventListener('contextmenu',e=>{if(!ctl||e.target.closest('.fsbar'))return;e.preventDefault();const p=imgPos(e);if(!p)return;ripple(p);sendInput({kind:'click',x:p.x,y:p.y,button:'right',mods:mods(e)})});
+$('#sc-box').addEventListener('wheel',e=>{if(!ctl||e.target.closest('.fsbar'))return;const p=imgPos(e);if(!p)return;e.preventDefault();const k=e.deltaMode===1?40:e.deltaMode===2?600:1;wheelAcc+=e.deltaY*k;const now=Date.now();
  if(now-lastWheel<120)return;lastWheel=now;const dy=wheelAcc;wheelAcc=0;sendInput({kind:'wheel',x:p.x,y:p.y,dy,mods:mods(e)})},{passive:false});
-$('#sc-box').addEventListener('keydown',e=>{if(!ctl||['Shift','Control','Alt','Meta','CapsLock'].includes(e.key))return;if(e.key==='Escape'&&document.fullscreenElement)return;
+$('#sc-box').addEventListener('keydown',e=>{if(!ctl||e.target.closest('.fsbar')||['Shift','Control','Alt','Meta','CapsLock'].includes(e.key))return;if(e.key==='Escape'&&document.fullscreenElement)return;
  if(e.isComposing||['Process','Dead','Unidentified'].includes(e.key)||((e.ctrlKey||e.metaKey)&&!e.altKey&&e.key.toLowerCase()==='v'))return; // text path below
  e.preventDefault();
  let k=e.key;if(k===' ')k='Space';if(k.length===1&&!e.ctrlKey&&!e.altKey&&!e.metaKey){sendInput({kind:'key',key:e.key});return}
@@ -264,6 +274,56 @@ $('#sc-box').addEventListener('keydown',e=>{if(!ctl||['Shift','Control','Alt','M
 (()=>{const t=$('#sc-in');let comp=false;const flush=()=>{const v=t.value;t.value='';if(ctl&&v)sendInput({kind:'text',text:v.slice(0,8000)})};
  t.addEventListener('compositionstart',()=>{comp=true});t.addEventListener('compositionend',()=>{comp=false;flush()});
  t.addEventListener('input',()=>{if(!comp)flush()});t.addEventListener('blur',()=>{comp=false;t.value=''})})();
+// Fullscreen browser bar: tabs, back / forward / reload and an address box that shows the page's URL.
+let fsTimer=null,fsList=[],fsOrder=(()=>{try{return JSON.parse(localStorage.getItem('edgeai.tabOrder')||'[]')}catch(e){return[]}})(),fsDrag='',fsMuted=new Set(),tabBlobs={};
+const fsCur=()=>{const w=effTab();return fsList.find(t=>String(t.id)===w||String(t.index)===w)||fsList.find(t=>t.selected)||fsList[0]};
+// The browser lists tabs in its own order, which moves when tabs open or close. Keep the order we first saw them in:
+// a new tab goes at the end, like a browser's tab strip.
+function fsSort(list){const ids=new Set(list.map(t=>t.id));fsOrder=fsOrder.filter(i=>ids.has(i));list.forEach(t=>{if(!fsOrder.includes(t.id))fsOrder.push(t.id)});
+ try{localStorage.setItem('edgeai.tabOrder',JSON.stringify(fsOrder.slice(-200)))}catch(e){}
+ return list.slice().sort((a,b)=>fsOrder.indexOf(a.id)-fsOrder.indexOf(b.id))}
+// Drag a tab onto another to put it in that place. The browser does not tell us its own tab order, so the strip order is kept here.
+function fsMove(from,to){if(!from||from===to)return;const a=fsOrder.filter(i=>i!==from),i=a.indexOf(to);if(i<0)return;const j=fsOrder.indexOf(from)<fsOrder.indexOf(to)?i+1:i;a.splice(j,0,from);fsOrder=a;fsList=fsSort(fsList);fsRender()}
+function fsRender(){const cur=fsCur();
+ $('#fs-tabs').replaceChildren(...fsList.map(t=>el('button',{class:'fstab'+(t===cur?' on':''),title:(t.title||'')+'\n'+(t.url||''),draggable:'true',ondragstart:e=>{fsDrag=t.id;e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',t.id)},ondragover:e=>{if(fsDrag){e.preventDefault();e.dataTransfer.dropEffect='move'}},ondrop:e=>{e.preventDefault();fsMove(fsDrag,t.id);fsDrag=''},onclick:()=>fsPick(t),oncontextmenu:e=>{e.preventDefault();e.stopPropagation();fsMenu(t,e.clientX,e.clientY)}},(fsMuted.has(t.id)?el('span',{class:'mu'},'\u{1F507}'):''),el('span',{class:'ttl'},t.title||t.url||'(no title)'),el('span',{class:'x',role:'button',title:'Close tab','aria-label':'Close tab',onclick:e=>{e.stopPropagation();fsClose(t)}},'\u00D7'))),
+  el('button',{class:'fstab new',title:'New tab',onclick:async()=>{await runCmd('open',[]);const r=await fsFetch();const n=r&&r[r.length-1];if(n)fsPick(n)}},'+'));
+ const u=$('#fs-url');if(cur&&document.activeElement!==u)u.value=cur.url||''}
+async function fsFetch(){if(!document.fullscreenElement||!$('#pg-profile').value)return null;
+ let r;try{r=await api('/api/run',{profile:$('#pg-profile').value,req:{cmd:'tabs'}})}catch(e){return null}if(r.error||!document.fullscreenElement)return null;
+ fsList=fsSort(Array.isArray(r.result)?r.result:(r.result&&r.result.tabs)||[]);fsRender();return fsList}
+const fsRefresh=fsFetch;
+// Restart the stream at once instead of waiting for the once-a-second check, and show the last frame we had of that tab meanwhile.
+function kickStream(){if(!live)return;if(streamAbort)streamAbort.abort();const t=setInterval(()=>{if(!streaming){clearInterval(t);watch()}},15);setTimeout(()=>clearInterval(t),3000)}
+function fsPick(t){const id=String(t.id||t.index);if($('#pg-tab').value===id)return;$('#pg-tab').value=id;const b=tabBlobs[id];if(b){showFrame(URL.createObjectURL(b))}fsRender();kickStream()}
+async function fsClose(t){const was=fsCur()===t,i=fsList.indexOf(t),nx=fsList[i+1]||fsList[i-1];
+ fsList=fsList.filter(x=>x!==t);if(was){$('#pg-tab').value=nx?String(nx.id):'';kickStream()}fsRender();
+ await runCmd('close',[],{tab:t.id});delete tabBlobs[t.id];fsMuted.delete(t.id);fsRefresh()}
+function fsMenuClose(){$('#fs-menu').classList.add('hide')}
+function fsMenu(t,x,y){fsQClose();const m=$('#fs-menu'),muted=fsMuted.has(t.id);
+ const item=(label,fn)=>el('button',{role:'menuitem',onclick:async e=>{e.stopPropagation();fsMenuClose();await fn();fsRefresh()}},label);
+ m.replaceChildren(
+  item('Duplicate tab',async()=>{const r=await runCmd('open',[t.url||'']);fsFetch().then(l=>{const n=l&&l[l.length-1];if(n)fsPick(n)})}),
+  item(muted?'Unmute tab':'Mute tab',async()=>{const v=await runCmd('mute',[muted?'off':'on'],{tab:t.id});if(v&&!v.error){muted?fsMuted.delete(t.id):fsMuted.add(t.id)}}),
+  el('hr'),
+  item('Close tab',()=>fsClose(t)));
+ m.classList.remove('hide');const r=m.getBoundingClientRect();m.style.left=Math.min(x,innerWidth-r.width-4)+'px';m.style.top=Math.min(y,innerHeight-r.height-4)+'px'}
+// Quality popover: copies of the Screen's speed / quality / width selects, kept in step with them (the originals are not visible in fullscreen).
+const fsQ=[['Speed','#sc-fps'],['Quality','#sc-q'],['Width','#sc-w']];
+function fsQClose(){$('#fs-q').classList.add('hide')}
+function fsQOpen(){const q=$('#fs-q');q.replaceChildren(...fsQ.flatMap(([n,id])=>{const o=$(id),c=o.cloneNode(true);c.removeAttribute('id');c.value=o.value;c.onchange=()=>{o.value=c.value;o.dispatchEvent(new Event('change'))};return [el('label',{},n),c]}),el('div',{class:'hint'},'Lower speed, quality and width use less bandwidth; higher ones look sharper.'));q.classList.remove('hide');fsMenuClose()}
+$('#fs-qb').onclick=e=>{e.stopPropagation();$('#fs-q').classList.contains('hide')?fsQOpen():fsQClose()};
+$('#fs-q').addEventListener('click',e=>e.stopPropagation());
+document.addEventListener('click',()=>{fsMenuClose();fsQClose()});document.addEventListener('keydown',e=>{if(e.key==='Escape'){fsMenuClose();fsQClose()}});
+async function fsNav(cmd,args){await runCmd(cmd,args||[]);setTimeout(fsRefresh,300);setTimeout(fsRefresh,1500)}
+function fsGo(){const v=$('#fs-url').value.trim();if(!v)return;$('#fs-url').blur();fsNav('goto',[v])}
+$('#fs-back').onclick=()=>fsNav('back');$('#fs-fwd').onclick=()=>fsNav('forward');$('#fs-reload').onclick=()=>fsNav('reload');$('#fs-go').onclick=fsGo;$('#fs-esc').onclick=()=>{sendInput({kind:'key',key:'Escape'})};$('#fs-exit').onclick=()=>document.exitFullscreen();
+$('#fs-url').addEventListener('focus',()=>$('#fs-url').select());
+$('#fs-url').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();fsGo()}else if(e.key==='Escape'){const c=fsCur();$('#fs-url').value=c&&c.url||'';$('#fs-url').blur()}});
+$('#fs-url').addEventListener('blur',()=>{const c=fsCur();if(c)$('#fs-url').value=c.url||''});
+document.addEventListener('fullscreenchange',()=>{clearInterval(fsTimer);if(document.fullscreenElement===$('#sc-box')){fsRefresh();fsTimer=setInterval(fsRefresh,2000)}else if(ctl)typeFocus()});
+document.addEventListener('keydown',e=>{if(document.fullscreenElement!==$('#sc-box'))return;
+ if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='l'){e.preventDefault();e.stopPropagation();$('#fs-url').focus()}
+ else if(e.altKey&&(e.key==='ArrowLeft'||e.key==='ArrowRight')&&document.activeElement!==$('#fs-url')){e.preventDefault();e.stopPropagation();fsNav(e.key==='ArrowLeft'?'back':'forward')}},true);
 function showFrame(src){const img=$('#pg-img');img.src=src;img.classList.remove('hide');$('#sc-ph').classList.add('hide')}
 // The tab everything acts on: the box if filled, else the tab that was selected when the list was last loaded.
 // It is kept by id (an index shifts when tabs open or close), so a click never silently lands on another tab.
@@ -271,7 +331,7 @@ let selTab='';const effTab=()=>$('#pg-tab').value.trim()||selTab;
 let live=false,liveTimer=null,inflight=false,lastBlob=null,frames=0,t0=0,streaming=false,streamAbort=null,streamKey="",lastAt='',pendingBlob=null,painting=false;
 // Paint at most once per display refresh: frames that arrive faster are dropped, the newest wins.
 function paint(b,age,how){pendingBlob=b;pendingInfo=[b.size,age,how];if(painting)return;painting=true;requestAnimationFrame(()=>{painting=false;if(!live||!pendingBlob)return;
- const u=URL.createObjectURL(pendingBlob);pendingBlob=null;showFrame(u);if(lastBlob)URL.revokeObjectURL(lastBlob);lastBlob=u;frames++;info2(pendingInfo[0],pendingInfo[1],pendingInfo[2])})}
+ const blobNow=pendingBlob;const u=URL.createObjectURL(pendingBlob);pendingBlob=null;showFrame(u);if(lastBlob)URL.revokeObjectURL(lastBlob);lastBlob=u;{const k=(streamKey.split('|')[1])||'';if(k)tabBlobs[k]=blobNow}frames++;info2(pendingInfo[0],pendingInfo[1],pendingInfo[2])})}
 let pendingInfo=[0,0,''];
 function info2(size,age,how){$('#sc-info').textContent='· live · '+Math.round(size/1024)+' KB/frame · '+(age<1500?'changing':'unchanged for '+Math.round(age/1000)+'s')+(how?' · '+how:'')}
 function setLive(on){live=on;$('#sc-dot').classList.toggle('on',on);$('#sc-live-t').textContent=on?'Stop live':'Start live';clearInterval(liveTimer);if(streamAbort)streamAbort.abort();

@@ -37,7 +37,7 @@ const portalCookie = "edgeai_portal"
 
 // playground is what the portal may run. No eval (it would run any code in a signed-in page).
 var playground = map[string]bool{
-	"status": true, "tabs": true, "select": true, "open": true, "close": true, "goto": true, "back": true,
+	"status": true, "tabs": true, "select": true, "open": true, "close": true, "goto": true, "back": true, "forward": true, "reload": true, "mute": true,
 	"snapshot": true, "text": true, "query": true, "click": true, "type": true, "press": true, "scroll": true,
 	"wait": true, "dialog": true, "screenshot": true, "bookmarks": true, "teams": true, "mail": true, "powerbi": true,
 }

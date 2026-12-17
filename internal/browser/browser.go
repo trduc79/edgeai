@@ -482,8 +482,14 @@ func (b *Browser) Navigate(tab, url string) (*Feedback, error) {
 }
 
 // Back goes one step back in history.
-func (b *Browser) Back(tab string) (*Feedback, error) {
-	return b.observe("back", tab, func(sid, _ string) (string, error) {
+func (b *Browser) Back(tab string) (*Feedback, error) { return b.history("back", tab, -1) }
+
+// Forward goes one step forward in history.
+func (b *Browser) Forward(tab string) (*Feedback, error) { return b.history("forward", tab, 1) }
+
+// history moves delta entries through the tab's navigation history.
+func (b *Browser) history(name, tab string, delta int) (*Feedback, error) {
+	return b.observe(name, tab, func(sid, _ string) (string, error) {
 		var h struct {
 			CurrentIndex int `json:"currentIndex"`
 			Entries      []struct {
@@ -494,14 +500,56 @@ func (b *Browser) Back(tab string) (*Feedback, error) {
 		if err := b.Call(sid, "Page.getNavigationHistory", nil, &h); err != nil {
 			return "", err
 		}
-		if h.CurrentIndex == 0 {
+		i := h.CurrentIndex + delta
+		if i < 0 {
 			return "", errors.New("no history to go back to in this tab")
 		}
-		prev := h.Entries[h.CurrentIndex-1]
-		if err := b.Call(sid, "Page.navigateToHistoryEntry", map[string]any{"entryId": prev.ID}, nil); err != nil {
+		if i >= len(h.Entries) {
+			return "", errors.New("no history to go forward to in this tab")
+		}
+		e := h.Entries[i]
+		if err := b.Call(sid, "Page.navigateToHistoryEntry", map[string]any{"entryId": e.ID}, nil); err != nil {
 			return "", err
 		}
-		return "went back to " + prev.URL, nil
+		if delta < 0 {
+			return "went back to " + e.URL, nil
+		}
+		return "went forward to " + e.URL, nil
+	})
+}
+
+// muteJS mutes (or unmutes) the page's sound from inside the page: media elements, Web Audio contexts, and
+// media that starts later. CDP has no per-tab mute, so this is best effort and lasts until the page navigates.
+const muteJS = `(on=>{const w=window;if(!w.__eaiMute){const st=w.__eaiMute={on:false,ctx:new Set()};
+ const apply=m=>{try{m.muted=st.on}catch(e){}};
+ const play=HTMLMediaElement.prototype.play;HTMLMediaElement.prototype.play=function(){apply(this);return play.apply(this,arguments)};
+ for(const k of ['AudioContext','webkitAudioContext']){const C=w[k];if(!C)continue;
+  w[k]=new Proxy(C,{construct(t,a,n){const c=Reflect.construct(t,a,n);st.ctx.add(c);if(st.on)c.suspend().catch(()=>{});return c}})}}
+ const st=w.__eaiMute;st.on=on;let n=0;
+ document.querySelectorAll('audio,video').forEach(m=>{m.muted=on;n++});
+ st.ctx.forEach(c=>{try{on?c.suspend():c.resume()}catch(e){}});
+ return {muted:on,media:n,contexts:st.ctx.size}})(%v)`
+
+// Mute silences (on) or restores (off) the sound of a tab.
+func (b *Browser) Mute(tab string, on bool) (map[string]any, error) {
+	sid, _, err := b.On(tab)
+	if err != nil {
+		return nil, err
+	}
+	var r map[string]any
+	if err := b.evalT(sid, fmt.Sprintf(muteJS, on), &r, 5*time.Second); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+// Reload reloads the tab's current page.
+func (b *Browser) Reload(tab string) (*Feedback, error) {
+	return b.observe("reload", tab, func(sid, _ string) (string, error) {
+		if err := b.Call(sid, "Page.reload", nil, nil); err != nil {
+			return "", err
+		}
+		return "reloaded", nil
 	})
 }
 
