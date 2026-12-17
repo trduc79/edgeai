@@ -21,6 +21,13 @@ try {
   if ($LASTEXITCODE) { throw "go vet failed" }
   go test ./...
   if ($LASTEXITCODE) { throw "go test failed" }
+  # A running orchestrator (it never idles out by default) locks the exe; stop it first.
+  if (Test-Path $Out) {
+    Write-Host "Stopping edgeai ($Out stop)..."
+    try { & $Out stop 2>&1 | Out-Host } catch { Write-Warning "edgeai stop failed: $_" }
+    $global:LASTEXITCODE = 0
+    Start-Sleep -Milliseconds 500
+  }
   go build -trimpath -ldflags "-s -w" -o $Out ./cmd/edgeai
   if ($LASTEXITCODE) { throw "go build failed" }
   Write-Host "Built $Out ($([math]::Round((Get-Item $Out).Length/1MB,1)) MB)" -ForegroundColor Green
