@@ -169,3 +169,27 @@ func (b *Browser) RemoteWithContext(tab string, ev RemoteInput) (string, map[str
 
 // fsWatchJS reports the viewport size and remembers when the page's fullscreen request was refused (see Remote).
 const fsWatchJS = `(()=>{const w=window;if(!w.__eaiFsOn){w.__eaiFsOn=1;document.addEventListener('fullscreenerror',()=>{w.__eaiFsErr=1},true)}return {W:innerWidth,H:innerHeight}})()`
+
+// IsDialogOpened reports whether err only says that a JS dialog (alert, confirm, prompt) opened during the call.
+func IsDialogOpened(err error) bool { return errors.Is(err, errDialogOpened) }
+
+// ClickAt clicks the viewport point (x, y) of a tab with a real mouse click, then waits for what the click set off
+// (a navigation, a new tab) like Click does.
+func (b *Browser) ClickAt(tab string, x, y float64) (*Feedback, error) {
+	return b.observe("click", tab, func(sid, _ string) (string, error) {
+		b.keepAwake(sid)
+		for _, e := range []map[string]any{
+			{"type": "mouseMoved", "x": x, "y": y},
+			{"type": "mousePressed", "x": x, "y": y, "button": "left", "buttons": 1, "clickCount": 1},
+			{"type": "mouseReleased", "x": x, "y": y, "button": "left", "clickCount": 1},
+		} {
+			if err := b.CallWatch(sid, "Input.dispatchMouseEvent", e, nil); err != nil {
+				if errors.Is(err, errDialogOpened) {
+					return "clicked (it opened a dialog)", nil
+				}
+				return "", err
+			}
+		}
+		return "clicked", nil
+	})
+}

@@ -206,6 +206,47 @@ A page served by the master (loopback, its own port) that opens in your default 
 
 While it runs, any program running as you can drive the attached Edge at any time. Use a dedicated profile signed in only to the sites the automation needs, and nothing holding customer PII or financial data without approval (see *Security and compliance*).
 
+## Selenium / WebDriver endpoint
+
+Off by default. Set `EDGEAI_WEBDRIVER=1` (or a port) before the orchestrator starts and it also serves the W3C WebDriver
+protocol on `http://127.0.0.1:4444` (and `/wd/hub`), so a Selenium script can drive tabs of one of your Edge profiles:
+
+```python
+from selenium import webdriver
+opts = webdriver.EdgeOptions()
+opts.set_capability("edgeai:profile", "work")      # which edgeai profile (omit if only one is running)
+driver = webdriver.Remote("http://127.0.0.1:4444", options=opts)
+driver.get("https://example.com")
+driver.find_element("css selector", "a").click()
+driver.quit()                                       # closes the tabs this session opened
+```
+
+Each session gets its own tab (a window of its own with `edgeai:isolate: true`) and never touches your other tabs.
+It covers sessions, navigation, finding elements (css, xpath, link text, tag name), click, clear, send keys, element
+state, scripts (sync and async), windows and tabs, cookies, screenshots, timeouts and `/status`. It is not a full
+WebDriver: frames, shadow roots, file uploads, alert text and page-opened popups are not there yet.
+The Actions API is there for mouse (left, middle, right), keyboard and wheel (not pen or touch). Downloads work
+the Selenium Grid way: a session asking for `se:downloadsEnabled` lists, fetches and deletes its finished downloads
+(`GET`/`POST`/`DELETE /session/{id}/se/files`).
+
+- **Where files go.** By default each session gets its own folder, `<Downloads>\<session id>` (the Windows Downloads
+  folder, the one Edge uses). Set `edgeai:downloadDir` (an absolute path) to choose another. Edge's own download
+  setting is not changed: a download lands in the browser's folder first, and when it completes edgeai moves it into
+  the session's folder. Files of your other tabs are not touched.
+- **Names.** `edgeai:downloadPrefix` (no `/ \ : * ? " < > |`) is put in front of each file name, and a name that is
+  already taken gets a suffix such as (1), so files do not collide.
+- **Status.** `GET /session/{id}/edgeai/downloads` lists every download with its `state` (`inProgress`, `finished`,
+  `canceled` or `failed`), its bytes so far and, once finished, its `path`.
+- **Lifetime.** The folder is kept when the session ends (files you downloaded are yours to keep); an empty default
+  folder is removed. Only a tab of the session counts: a download from a popup the session did not open is not followed.
+  Download events are switched on while a session holds downloads and off again after the last one ends.
+Beyond the standard: a click that is blocked for a moment (an overlay fading out) is retried for `edgeai:autoWait`
+ms (default 2000), and an error says what is in the way. `GET /edgeai/sessions` lists the open sessions.
+
+Security: it can drive a signed-in browser, so it listens on 127.0.0.1 only, refuses requests that carry an `Origin`
+(web pages) or a foreign `Host`, and `EDGEAI_WEBDRIVER_TOKEN` makes it require that token as the HTTP basic-auth
+password (`http://user:TOKEN@127.0.0.1:4444`). Sessions end after 5 idle minutes. A **Reload app** ends the open sessions.
+
 ## Monitor from an Edge extension
 `extension\` is an unpacked Edge extension that shows whether an edgeai session is connected and runs a few basic commands (`status`, `tabs`, `snapshot`, `open <url>`, `query <css>`) from its popup.
 

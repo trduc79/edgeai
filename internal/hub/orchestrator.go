@@ -24,6 +24,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
+	"edgeai/internal/webdriver"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -54,15 +55,15 @@ const (
 
 // State is what the master publishes in orchestrator.json.
 type State struct {
-	PID     int       `json:"pid"`
-	Port    int       `json:"port"`
-	Token   string    `json:"token"`
-	Started time.Time `json:"started"`
-	Idle    string    `json:"idle"`
-	Version string    `json:"version"`
-	Commit  string    `json:"commit,omitempty"` // git commit the master was built from
-	Portal  int       `json:"portal,omitempty"`      // port of the web portal
-	PortalCode string `json:"portalCode,omitempty"` // login code for it (not the API token)
+	PID        int       `json:"pid"`
+	Port       int       `json:"port"`
+	Token      string    `json:"token"`
+	Started    time.Time `json:"started"`
+	Idle       string    `json:"idle"`
+	Version    string    `json:"version"`
+	Commit     string    `json:"commit,omitempty"`     // git commit the master was built from
+	Portal     int       `json:"portal,omitempty"`     // port of the web portal
+	PortalCode string    `json:"portalCode,omitempty"` // login code for it (not the API token)
 }
 
 func newToken() string {
@@ -122,7 +123,7 @@ type Node struct {
 	Idle    time.Duration // master: stop the whole group after this long without a request (0 = never)
 	Version string
 	Commit  string // git commit this process was built from (shown in the portal; differing ones are flagged)
-	Size    int // group size (default GroupSize)
+	Size    int    // group size (default GroupSize)
 
 	NoSpawn bool // tests: never start real processes
 	ID      int  // identity in the group (default: the process id); tests give in-process nodes their own
@@ -349,18 +350,21 @@ type master struct {
 	token string
 	reg   registry
 
-	mu       sync.Mutex
-	live     map[string]*liveProfile
-	opening  map[string]*sync.Mutex
-	last     time.Time
-	requests int
-	stop     chan struct{}
-	once     sync.Once
-	spawned  time.Time
-	reloading atomic.Bool // a portal "reload" is rolling the group over
-	started  time.Time
-	portal   *http.Server
-	portalStop chan struct{} // closed with the portal, ends a background wait for the saved port
+	mu         sync.Mutex
+	live       map[string]*liveProfile
+	opening    map[string]*sync.Mutex
+	last       time.Time
+	requests   int
+	stop       chan struct{}
+	once       sync.Once
+	spawned    time.Time
+	reloading  atomic.Bool // a portal "reload" is rolling the group over
+	started    time.Time
+	portal     *http.Server
+	portalStop chan struct{}     // closed with the portal, ends a background wait for the saved port
+	wd         *webdriver.Server // the Selenium endpoint, if enabled (webdriver.go)
+	wdHTTP     *http.Server
+	wdStop     chan struct{}
 }
 
 func (n *Node) master(lk *fileLock) (demoted bool, err error) {
@@ -381,7 +385,7 @@ func (n *Node) master(lk *fileLock) (demoted bool, err error) {
 		}
 	}
 	_ = os.WriteFile(holderPath(), []byte(strconv.Itoa(os.Getpid())), 0o600) // who holds the lock (the lock file itself is unreadable)
-	defer m.shutdown() // also stops the portal
+	defer m.shutdown()                                                       // also stops the portal
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return false, err
@@ -394,6 +398,8 @@ func (n *Node) master(lk *fileLock) (demoted bool, err error) {
 		logf("portal not started: %v", err)
 	}
 	defer m.closePortal() // free the portal's port before the lock goes, so the next master can use it
+	m.startWebDriver()
+	defer m.closeWebDriver()
 	raw, _ := json.MarshalIndent(st, "", "  ")
 	tmp := statePath() + ".tmp"
 	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
