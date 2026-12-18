@@ -297,7 +297,7 @@ func runTeams(b *browser.Browser, r Request) (any, error) {
 		return nil, errors.New("--account must be personal or work")
 	}
 	tc := teams.New(b)
-	o := teams.TeamsOpts{Tab: r.Tab, Account: r.Account, Limit: r.Limit, Since: since, Pages: r.Pages, Kind: r.Kind, Chats: r.Chats, Thread: r.Thread, Email: b.LoginEmail(r.Email, r.Profile)}
+	o := teams.TeamsOpts{Tab: r.Tab, Account: r.Account, Limit: r.Limit, Since: since, Pages: r.Pages, Kind: r.Kind, Chats: r.Chats, Thread: r.Thread, Preserve: r.Preserve, Email: b.LoginEmail(r.Email, r.Profile)}
 	sub, rest := arg(r, 0), ""
 	if len(r.Args) > 1 {
 		rest = strings.Join(r.Args[1:], " ")
@@ -368,7 +368,7 @@ func runMail(b *browser.Browser, r Request) (any, error) {
 		return nil, errors.New("--account must be work or personal")
 	}
 	oc := outlook.New(b)
-	o := outlook.MailOpts{Tab: r.Tab, Account: r.Account, Limit: r.Limit, Since: since, Folder: r.Folder, Unread: r.Unread, All: r.All, Mailbox: r.Mailbox, Email: b.LoginEmail(r.Email, r.Profile)}
+	o := outlook.MailOpts{Tab: r.Tab, Account: r.Account, Limit: r.Limit, Since: since, Folder: r.Folder, Unread: r.Unread, All: r.All, Mailbox: r.Mailbox, Preserve: r.Preserve, Email: b.LoginEmail(r.Email, r.Profile)}
 	sub, rest := arg(r, 0), ""
 	if len(r.Args) > 1 {
 		rest = strings.Join(r.Args[1:], " ")

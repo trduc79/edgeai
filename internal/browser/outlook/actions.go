@@ -118,6 +118,29 @@ func (b *Client) mailRowState(sid, id string, ok func(MailRow) bool) (MailRow, b
 	return last, false
 }
 
+// restoreMailUnread marks a message that was unread before it was opened unread again, once the message
+// has been read (--preserve-read-status). It returns warnings for what could not be restored.
+func (b *Client) restoreMailUnread(sid, id string) []string {
+	var r struct {
+		OK  bool
+		Row MailRow
+	}
+	b.Tick(sid, 2*time.Second) // Outlook marks the message read a moment after it opens
+	if err := b.mailCall(sid, "describeRow("+browser.JSArg(id)+")", &r); err != nil || !r.OK {
+		return []string{"this message was unread; it could not be found again to mark it unread, so it may stay read"}
+	}
+	if r.Row.Unread {
+		return nil // Outlook did not mark it read
+	}
+	if _, err := b.mailRowButtonClick(sid, id, regexp.MustCompile(`(?i)^mark as unread$`)); err != nil {
+		return []string{fmt.Sprintf("this message was unread and could not be marked unread again: %v", err)}
+	}
+	if _, ok := b.mailRowState(sid, id, func(r MailRow) bool { return r.Unread }); !ok {
+		return []string{"clicked \"Mark as unread\", but the message did not become unread"}
+	}
+	return nil
+}
+
 // MailMark marks a message read or unread (read = true: read).
 func (b *Client) MailMark(o MailOpts, spec string, read bool, a MailActOpts) (map[string]any, error) {
 	sid, folder, id, row, st, err := b.mailTarget(o, spec)

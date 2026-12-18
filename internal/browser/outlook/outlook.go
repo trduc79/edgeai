@@ -147,6 +147,9 @@ type MailOpts struct {
 	All     bool   // folders: expand collapsed mailboxes and folders first
 	Mailbox string // words from the mailbox (email) whose section to open; default: the first one below Favorites
 	Email   string // work account to pick on Microsoft's "Pick an account" screen (EDGE_LOGIN_EMAIL)
+
+	// Preserve (read): a message that was unread is marked unread again after it was read.
+	Preserve bool
 }
 
 type mailState struct {
@@ -594,7 +597,9 @@ func (b *Client) MailRead(o MailOpts, spec string) (*MailThread, error) {
 			return nil, errors.New(r.Error)
 		}
 		th.ID = id
-		if r.WasUnread {
+		if r.WasUnread && o.Preserve {
+			defer func() { th.Warnings = append(th.Warnings, b.restoreMailUnread(sid, id)...) }()
+		} else if r.WasUnread {
 			th.Warnings = append(th.Warnings, "this message was unread; Outlook may have marked it as read when it opened (its own 'mark as read' setting decides)")
 		}
 		if !r.Ready {

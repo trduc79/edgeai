@@ -132,6 +132,9 @@ type TeamsOpts struct {
 	Chats   int    // find: how many recent chats to scan
 	Thread  string // read: id of a channel post whose whole thread to read
 	Email   string // work account to pick on Microsoft's "Pick an account" screen (EDGE_LOGIN_EMAIL)
+
+	// Preserve (read, find): a chat that was unread is marked unread again after it was read.
+	Preserve bool
 }
 
 // teamsCall runs a method of the in-page library.
@@ -212,6 +215,32 @@ func (b *Client) teamsTab(o TeamsOpts) (sid, id string, st teamsState, err error
 		}
 		b.Tick(sid, 500*time.Millisecond)
 	}
+}
+
+// restoreTeamsUnread marks a chat that was unread before it was opened unread again (--preserve-read-status),
+// through the chat's context menu, and checks the list shows it unread. It returns warnings.
+func (b *Client) restoreTeamsUnread(sid string, c TeamsChat) []string {
+	name := c.Title
+	b.Tick(sid, time.Second) // Teams marks the open chat read a moment after it opens
+	var r struct {
+		OK, Clicked, Already bool
+		Error                string
+	}
+	if err := b.teamsCall(sid, "markUnread("+browser.JSArg(c.ID)+")", &r); err != nil || !r.OK {
+		why := r.Error
+		if err != nil {
+			why = err.Error()
+		}
+		return []string{fmt.Sprintf("%q was unread and could not be marked unread again: %s", name, why)}
+	}
+	for i := 0; i < 16; i++ {
+		b.Tick(sid, 250*time.Millisecond)
+		var u struct{ Found, Unread bool }
+		if b.teamsCall(sid, "isUnread("+browser.JSArg(c.ID)+")", &u) == nil && u.Unread {
+			return nil
+		}
+	}
+	return []string{fmt.Sprintf("%q: asked Teams to mark it unread, but the chat list does not show it unread", name)}
 }
 
 // TeamsOpen opens a Teams tab ("personal" or "work") and waits for it to load.
@@ -579,6 +608,9 @@ func (b *Client) TeamsRead(o TeamsOpts, chat string) (*TeamsChatLog, error) {
 			return nil, err
 		}
 		log.ChatID, log.Warnings = c.ID, warn
+		if o.Preserve && c.Unread {
+			defer func() { log.Warnings = append(log.Warnings, b.restoreTeamsUnread(sid, c)...) }()
+		}
 	}
 	if o.Thread != "" {
 		if err := b.teamsOpenThread(sid, o.Thread, deadline); err != nil {
@@ -974,6 +1006,7 @@ func (b *Client) TeamsFind(o TeamsOpts, text string) (map[string]any, error) {
 	}
 	var hits []TeamsFindHit
 	var scanned []map[string]any
+	var warnings []string
 	stopped := false
 	for _, c := range list.Items {
 		if time.Now().After(deadline) {
@@ -984,11 +1017,17 @@ func (b *Client) TeamsFind(o TeamsOpts, text string) (map[string]any, error) {
 			scanned = append(scanned, map[string]any{"chat": c.Title, "error": err.Error()})
 			continue
 		}
+		restore := func() {}
+		if o.Preserve && c.Unread {
+			c := c
+			restore = func() { warnings = append(warnings, b.restoreTeamsUnread(sid, c)...) }
+		}
 		want := perChat
 		if !o.Since.IsZero() {
 			want = 0
 		}
 		_, msgs, complete, err := b.teamsLoad(sid, want, o.Since, o.Pages, deadline)
+		restore()
 		if err != nil {
 			scanned = append(scanned, map[string]any{"chat": c.Title, "error": err.Error()})
 			continue
@@ -1018,6 +1057,9 @@ func (b *Client) TeamsFind(o TeamsOpts, text string) (map[string]any, error) {
 	out := map[string]any{"account": st.Flavor, "text": text, "count": len(hits), "hits": hits, "scanned": scanned}
 	if stopped {
 		out["warning"] = "stopped at the time limit before scanning every chat; narrow with --since or --chats"
+	}
+	if len(warnings) > 0 {
+		out["warnings"] = warnings
 	}
 	return out, nil
 }

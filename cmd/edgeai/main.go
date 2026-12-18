@@ -109,8 +109,9 @@ Slack on the web (app.slack.com, read-only; opens the browser client, never the 
                               thread (the id is shown on messages that have replies), --json
   slack search <query>        Slack search box: message hits with channel, author, time, id
   slack find <text>           scan the recent sidebar channels/DMs for text (--chats N, --since)
-  --preserve-read-status      slack read/find: a conversation that was unread is marked unread again
-                              afterwards, from its first unread message (opening it marks it read)
+  --preserve-read-status      slack/teams read|find, mail read: what was unread before is marked unread
+                              again afterwards (opening it marks it read). Slack: from its first unread
+                              message; Teams: the chat; Outlook: the message
 
 Microsoft Teams (personal teams.live.com/v2, work teams.cloud.microsoft), read-only:
   teams [status]              which Teams tab is used, account type, signed-in user

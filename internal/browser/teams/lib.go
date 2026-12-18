@@ -288,6 +288,33 @@ const teamsLib = `(() => {
       };
     },
 
+    // Mark a chat unread again through its list entry's context menu ("Mark as unread").
+    async markUnread(id) {
+      const hit = chatItems().find(i => i.id === id);
+      if (!hit) return { ok: false, error: 'the chat is not in the list' };
+      hit.el.scrollIntoView({ block: 'center' });
+      await sleep(200);
+      const r = hit.el.getBoundingClientRect();
+      hit.el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 40, clientY: r.top + r.height / 2, button: 2 }));
+      // "Mark as unread" or, when the chat is already unread, "Mark as read" (different data-tid, same slot).
+      const find = () => $$('[role=menuitem]').find(i => /^mark as (un)?read$/i.test(clean(i.innerText)));
+      let mi = null;
+      for (let i = 0; i < 20 && !mi; i++) { await sleep(150); mi = find(); }
+      if (!mi) return { ok: false, error: 'the chat menu has no read/unread item' };
+      const label = clean(mi.innerText);
+      if (/unread/i.test(label)) { mi.click(); return { ok: true, clicked: true }; }
+      const menu = mi.closest('[role=menu]') || mi;
+      menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
+      await sleep(200);
+      if (document.contains(menu)) document.body.click();
+      return { ok: true, clicked: false, already: true, label };
+    },
+
+    isUnread(id) {
+      const hit = chatItems().find(i => i.id === id);
+      return { found: !!hit, unread: !!(hit && hit.unread) };
+    },
+
     messages() {
       const vp = viewport();
       return {

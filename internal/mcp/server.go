@@ -228,8 +228,10 @@ func tools(run cmds.Runner, allowEval bool) []tool {
 				"pages":   desc(pNum, "Extra 'scroll up' loads of older history"),
 				"json":    desc(pBool, "Structured JSON instead of a transcript"),
 				"thread":  desc(pStr, "Channel post id: read that post's whole thread (all replies)"),
+				"preserveReadStatus": desc(pBool, "true: if the chat was unread, mark it unread again after reading it"),
 				"account": pAccount, "tab": pTab}),
 			teams("read", func(a args, r *cmds.Request) {
+				r.Preserve = a.boolean("preserveReadStatus")
 				withArg("chat")(a, r)
 				r.JSON, r.Thread = a.boolean("json"), a.str("thread")
 			})},
@@ -242,8 +244,12 @@ func tools(run cmds.Runner, allowEval bool) []tool {
 			"Slower than teams_search but does not depend on the search index. Returns hits with chat, time, author, text.",
 			schema(map[string]any{"text": pStr, "chats": desc(pNum, "How many recent chats to scan (default 10)"),
 				"since": desc(pStr, "Only messages since: 2025-01-31 or 7d"), "limit": desc(pNum, "Messages to load per chat (default 150)"),
+				"preserveReadStatus": desc(pBool, "true: chats that were unread are marked unread again after scanning them"),
 				"account": pAccount, "tab": pTab}, "text"),
-			teams("find", func(a args, r *cmds.Request) { withArg("text")(a, r); r.Chats = int(a.num("chats", 0)) })},
+			teams("find", func(a args, r *cmds.Request) {
+				withArg("text")(a, r)
+				r.Chats, r.Preserve = int(a.num("chats", 0)), a.boolean("preserveReadStatus")
+			})},
 	)
 	slackCmd := func(sub string, build func(a args, r *cmds.Request)) func(a args) (any, error) {
 		return do(func(a args) cmds.Request {
@@ -312,8 +318,10 @@ func tools(run cmds.Runner, allowEval bool) []tool {
 		tool{"mail_read", "Outlook on the web: open a message and return its conversation as a transcript (from, to, cc, date, attachments, text). " +
 			"Opening an UNREAD message can mark it as read in Outlook (the user's own setting decides), so prefer mail_list previews when they are enough. Omit message to read the open one.",
 			schema(map[string]any{"message": desc(pStr, "Index or id from mail_list, or words from the sender or subject"), "folder": pFolder, "json": desc(pBool, "Structured JSON instead of a transcript"),
+				"preserveReadStatus": desc(pBool, "true: if the message was unread, mark it unread again after reading it"),
 				"account": pMailAccount, "tab": pTab}),
 			mail("read", func(a args, r *cmds.Request) {
+				r.Preserve = a.boolean("preserveReadStatus")
 				if v := a.str("message"); v != "" {
 					r.Args = append(r.Args, v)
 				}

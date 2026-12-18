@@ -385,6 +385,21 @@ edgeai slack find nuvei --chats 10 --since 3d  # scan the latest messages of rec
   Alt+clicking it. It warns when it could not. Threads you open have their own read state, which is not restored.
 - Only what is in your sidebar can be named; use `slack search` (hits carry `channelId` and `id`) for the rest.
 
+## Keeping things unread (`--preserve-read-status`)
+
+Opening a conversation or message marks it read in Slack, Teams and Outlook. With `--preserve-read-status` (MCP
+`preserveReadStatus`) the read commands note what was unread before and mark it unread again afterwards. It only
+does something for items that were unread, and it warns when it could not restore one.
+
+| App | Commands | How it is restored |
+|---|---|---|
+| Slack | `slack read`, `slack find` | Alt+click on the first unread message (the one after Slack's "New" line), so the "New" line comes back where it was |
+| Teams | `teams read`, `teams find` | the chat's context menu: *Mark as unread* |
+| Outlook | `mail read` | the row's *Mark as unread* button |
+
+Teams and Outlook only mark an item read while their window is focused (and Outlook follows its own "mark as read" setting), so in a window
+that is not focused there is often nothing to restore. Threads you open have their own read state, which is not restored.
+
 ## Microsoft Teams
 Read Teams chats, channels and search results from a Teams tab that is already signed in. Both kinds of Teams run the same web app, so one set of commands covers both:
 
