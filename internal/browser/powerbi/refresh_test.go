@@ -51,17 +51,17 @@ func TestScheduleParsing(t *testing.T) {
 
 func TestLineage(t *testing.T) {
 	ds := buildLineageNode("NodeContainer4Datasource_tab_51", "datasource", "conn", false,
-		[]string{"Snowflake", "lw81223;WH", "Source. Sends data to Onramp Snowflake"})
+		[]string{"Snowflake", "lw81223;WH", "Source. Sends data to Acme Snowflake"})
 	if ds.Key != "4Datasource_tab_51" || ds.Type != "Snowflake" || ds.Name != "lw81223;WH" || ds.Role == "" {
 		t.Errorf("datasource %+v", ds)
 	}
-	m := buildLineageNode("NodeContainer4fca98c0", "item", "Onramp Snowflake", true,
-		[]string{"Onramp Snowflake", "Semantic model", "Refreshed: 9/9/26, 11:17:23 AM", "Final destination. Receives data from 4 sources: a, b"})
+	m := buildLineageNode("NodeContainer4fca98c0", "item", "Acme Snowflake", true,
+		[]string{"Acme Snowflake", "Semantic model", "Refreshed: 9/9/26, 11:17:23 AM", "Final destination. Receives data from 4 sources: a, b"})
 	if m.Type != "Semantic model" || m.Refreshed != "9/9/26, 11:17:23 AM" || m.Role == "" || m.Workspace != "" || !m.Selected {
 		t.Errorf("model %+v", m)
 	}
-	r := buildLineageNode("NodeContainerx", "item", "Regulator Report", false, []string{"Regulator Report", "Report", "Onramp Reporting [Production]"})
-	if r.Workspace != "Onramp Reporting [Production]" {
+	r := buildLineageNode("NodeContainerx", "item", "Regulator Report", false, []string{"Regulator Report", "Report", "Acme Reporting [Production]"})
+	if r.Workspace != "Acme Reporting [Production]" {
 		t.Errorf("report %+v", r)
 	}
 	l := &PBILineage{Scope: "workspace", Model: "M", Workspace: "W", Nodes: []PBILineageNode{ds, m},
@@ -70,7 +70,7 @@ func TestLineage(t *testing.T) {
 	if l.Nodes[0].Kind != "datasource" {
 		t.Error("sources first")
 	}
-	if tx := l.Transcript(); !contains(tx, "to    Onramp Snowflake") || !contains(tx, "from  lw81223;WH") {
+	if tx := l.Transcript(); !contains(tx, "to    Acme Snowflake") || !contains(tx, "from  lw81223;WH") {
 		t.Errorf("transcript:\n%s", tx)
 	}
 }

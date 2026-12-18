@@ -22,33 +22,33 @@ func TestIsMicrosoftLoginHost(t *testing.T) {
 
 func TestProfileEmail(t *testing.T) {
 	dir := t.TempDir()
-	ls := `{"profile":{"last_used":"Profile 1","info_cache":{"Default":{"user_name":"me@hotmail.com"},"Profile 1":{"user_name":"  edwin@or.xyz "},"Profile 9":{"user_name":""}}}}`
+	ls := `{"profile":{"last_used":"Profile 1","info_cache":{"Default":{"user_name":"me@hotmail.com"},"Profile 1":{"user_name":"  user@example.com "},"Profile 9":{"user_name":""}}}}`
 	if err := os.WriteFile(filepath.Join(dir, "Local State"), []byte(ls), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	o := cdp.Options{UserDataDir: dir}
-	for profile, want := range map[string]string{"": "edwin@or.xyz", "Default": "me@hotmail.com", "Profile 9": "", "Nope": ""} {
+	for profile, want := range map[string]string{"": "user@example.com", "Default": "me@hotmail.com", "Profile 9": "", "Nope": ""} {
 		if got := ProfileEmail(o, profile); got != want {
 			t.Errorf("ProfileEmail(%q) = %q, want %q", profile, got, want)
 		}
 	}
 	b := New(o)
 	t.Setenv("EDGE_LOGIN_EMAIL", "")
-	if got := b.LoginEmail("", ""); got != "edwin@or.xyz" {
+	if got := b.LoginEmail("", ""); got != "user@example.com" {
 		t.Errorf("profile fallback: %q", got)
 	}
-	t.Setenv("EDGE_LOGIN_EMAIL", "env@or.xyz")
-	if got := b.LoginEmail("", ""); got != "env@or.xyz" {
+	t.Setenv("EDGE_LOGIN_EMAIL", "env@example.com")
+	if got := b.LoginEmail("", ""); got != "env@example.com" {
 		t.Errorf("env: %q", got)
 	}
-	if got := b.LoginEmail("flag@or.xyz", ""); got != "flag@or.xyz" {
+	if got := b.LoginEmail("flag@example.com", ""); got != "flag@example.com" {
 		t.Errorf("flag wins: %q", got)
 	}
 }
 
 func TestMsLoginNeedsYou(t *testing.T) {
-	msg := msLoginNeedsYou("Teams", "ABCD1234FFFF", "edwin@or.xyz", "password", true).Error()
-	for _, want := range []string{"SIGN-IN NEEDED", "After edwin@or.xyz was picked, Microsoft asks for the password", "tab ABCD1234", "(for Teams)", "Nothing was typed"} {
+	msg := msLoginNeedsYou("Teams", "ABCD1234FFFF", "user@example.com", "password", true).Error()
+	for _, want := range []string{"SIGN-IN NEEDED", "After user@example.com was picked, Microsoft asks for the password", "tab ABCD1234", "(for Teams)", "Nothing was typed"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("message lacks %q: %s", want, msg)
 		}

@@ -74,7 +74,7 @@ type MSLogin struct {
 // LoginError asks the user to sign in. Nothing was typed or entered.
 func LoginError(app, tabID, host string) error {
 	return fmt.Errorf("SIGN-IN NEEDED: %s is showing a Microsoft sign-in page (%s) in tab %s. Nothing was typed or entered. "+
-		"Please sign in there yourself with your OR work account (this browser profile only needs it once), then run the command again. "+
+		"Please sign in there yourself with your work account (this browser profile only needs it once), then run the command again. "+
 		"To have the account tile picked for you next time, set EDGE_LOGIN_EMAIL (or pass --login-email) to that account's email",
 		app, host, ShortID(tabID))
 }

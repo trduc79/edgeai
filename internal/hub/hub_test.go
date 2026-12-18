@@ -144,13 +144,13 @@ func TestFromOptionsAndRegistry(t *testing.T) {
 	if _, ok := FromOptions(cdp.Options{}); ok {
 		t.Fatal("empty options must not select a profile")
 	}
-	s, ok := FromOptions(cdp.Options{UserDataDir: filepath.Join(t.TempDir(), "OR")})
-	if !ok || s.Mode != ModeClone || s.Name != "OR" {
+	s, ok := FromOptions(cdp.Options{UserDataDir: filepath.Join(t.TempDir(), "work")})
+	if !ok || s.Mode != ModeClone || s.Name != "work" {
 		t.Fatalf("bad spec %+v", s)
 	}
 	var r registry
 	r.Remember(s)
-	got, ok := r.Lookup("or")
+	got, ok := r.Lookup("work")
 	if !ok || got.UserDataDir != s.UserDataDir {
 		t.Fatalf("registry lost the clone: %+v", got)
 	}

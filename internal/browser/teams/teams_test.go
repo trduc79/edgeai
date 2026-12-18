@@ -39,7 +39,7 @@ func TestTranscript(t *testing.T) {
 	l := &TeamsChatLog{Account: "personal", Chat: "An Vo", ChatID: "19:x@thread.v2", Shown: 2, Complete: true,
 		Messages: []TeamsMessage{
 			{ID: "1", Time: "2025-09-18T07:23:28.373Z", Author: "An Vo", Text: "line one\nline two", Edited: true},
-			{ID: "2", Time: "2025-09-18T07:24:00Z", Author: "Trinh Duc", Text: "ok",
+			{ID: "2", Time: "2025-09-18T07:24:00Z", Author: "Sam Example", Text: "ok",
 				ReplyTo: &TeamsQuote{Author: "An Vo", Time: "9/18/2025", Text: "line one"}, Reactions: []string{"1 Like"}, Files: []string{"a.pdf"}},
 		}}
 	s := l.Transcript()

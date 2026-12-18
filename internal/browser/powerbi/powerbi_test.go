@@ -257,21 +257,21 @@ func TestSelectDrillPointExplicit(t *testing.T) {
 }
 
 func TestMatchDrillText(t *testing.T) {
-	pts := []PBIDrillPoint{{Index: 0, Series: "Blockfort", Label: "568133.52"}, {Index: 1, Series: "OnRamp", Label: "449057.39"}, {Index: 2, Series: "USDT Exchange", Label: "175845.8"}}
+	pts := []PBIDrillPoint{{Index: 0, Series: "Blockfort", Label: "568133.52"}, {Index: 1, Series: "Acme", Label: "449057.39"}, {Index: 2, Series: "USDT Exchange", Label: "175845.8"}}
 	if p, err := matchDrillText(pts, "usdt exchange"); err != nil || p.Index != 2 {
 		t.Errorf("words: %v %v", p, err)
 	}
-	if _, err := matchDrillText(pts, "nothing"); err == nil || !strings.Contains(err.Error(), "no match") || !strings.Contains(err.Error(), "OnRamp") {
+	if _, err := matchDrillText(pts, "nothing"); err == nil || !strings.Contains(err.Error(), "no match") || !strings.Contains(err.Error(), "Acme") {
 		t.Errorf("no match should list the points, got %v", err)
 	}
 	if _, err := matchDrillText(pts, ""); err == nil {
 		t.Error("empty text should not match everything")
 	}
-	dup := append(pts, PBIDrillPoint{Index: 3, Series: "OnRamp", Label: "1.0"})
-	if _, err := matchDrillText(dup, "onramp"); err == nil || !strings.Contains(err.Error(), "ambiguous") {
+	dup := append(pts, PBIDrillPoint{Index: 3, Series: "Acme", Label: "1.0"})
+	if _, err := matchDrillText(dup, "acme"); err == nil || !strings.Contains(err.Error(), "ambiguous") {
 		t.Errorf("two matches should be ambiguous, got %v", err)
 	}
-	if p, err := matchDrillIndex(pts, 1); err != nil || p.Series != "OnRamp" {
+	if p, err := matchDrillIndex(pts, 1); err != nil || p.Series != "Acme" {
 		t.Errorf("index: %v %v", p, err)
 	}
 	if _, err := matchDrillIndex(pts, 9); err == nil {

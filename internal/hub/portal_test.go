@@ -82,7 +82,7 @@ func TestUserDataDirMatchIsExact(t *testing.T) {
 	if sameDir(userDataDirOf(crash), `C:\x\EdgeAIControl\User`) || !sameDir(userDataDirOf(crash), `C:\x\EdgeAIControl\User Data`) {
 		t.Fatalf("whole-argument quoting mis-parsed: %q", userDataDirOf(crash))
 	}
-	if !sameDir(userDataDirOf(`msedge.exe --user-data-dir=C:\x\OR\ --foo`), `c:\x\or`) {
+	if !sameDir(userDataDirOf(`msedge.exe --user-data-dir=C:\x\work\ --foo`), `c:\x\work`) {
 		t.Fatal("same dir not recognised")
 	}
 }

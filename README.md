@@ -155,16 +155,16 @@ Every `edgeai` of a user (CLI, MCP servers for several AI clients, the extension
 | Situation | What edgeai does |
 |---|---|
 | A profile is already running in the orchestrator (the only one) | Uses it |
-| Named profile (`--use OR`, `EDGEAI_PROFILE`, `edge_open_profile name=OR`) was cloned before | Starts its Edge if it is not running, then uses it. Never copies again |
+| Named profile (`--use work`, `EDGEAI_PROFILE`, `edge_open_profile name=work`) was cloned before | Starts its Edge if it is not running, then uses it. Never copies again |
 | `--user-data-dir`, `--endpoint`, `--channel` or the `EDGE_*` variables | Opens that clone folder, endpoint or channel in the orchestrator |
 | Nothing selected and nothing running | Answers **NO PROFILE SELECTED** with the choices: attach (your own Edge, needs the `edge://inspect` tick and one Allow) or clone one of your Edge profiles (first copy takes minutes, you sign in once; it only copies after `--yes` / `confirm=true`) |
 
 ```powershell
 edgeai serve                          # start the group now (also: edgeai serve --endpoint http://127.0.0.1:9334)
 edgeai profiles                       # running profiles, known clones, your Edge profiles you could clone
-edgeai profile-open OR                # start/reuse a clone made before
+edgeai profile-open work               # start/reuse a clone made before
 edgeai profile-open attach            # your own Edge (one Allow prompt)
-edgeai profile-open clone --profile "Profile 1" --text OR --yes   # copy it once, start it
+edgeai profile-open clone --profile "Profile 1" --text work --yes   # copy it once, start it
 edgeai tabs                           # these all go through the orchestrator
 edgeai session                        # master pid, nodes alive, profiles, requests
 edgeai stop                           # clean stop of all three (Edge and your tabs stay open)
@@ -364,7 +364,7 @@ edgeai eval --file .\scripts\collect.js --max 50000
 
 Read-only. It drives a Slack tab the way a person would (click a sidebar row, scroll up for older messages, use
 the search box) and parses the page; it never reads tokens or calls Slack's API. Sign in once in the profile you
-use (for example `--use OR`); the session stays in that profile.
+use (for example `--use work`); the session stays in that profile.
 
 ```
 edgeai slack open                              # open Slack in the browser client; sign in once if asked
@@ -439,7 +439,7 @@ edgeai teams find "cam on" --chats 20         # scan the 20 most recent chats' h
 
 **One clone per account.** A work account usually lives in a different Edge profile. Clone it into its own folder on its own port, and sign in there once:
 ```powershell
-.\scripts\Start-EdgeClone.ps1 -ProfileName "Profile 8" -CloneDir "$HOME\.edgeai\profiles\Work" -Port 9334
+.\scripts\Start-EdgeClone.ps1 -ProfileName "<work profile>" -CloneDir "$HOME\.edgeai\profiles\<name>" -Port 9334
 edgeai --endpoint http://127.0.0.1:9334 teams open work
 edgeai --endpoint http://127.0.0.1:9334 teams chats
 ```
@@ -530,7 +530,7 @@ edgeai powerbi drill 4 up             # Drill up one level (also: next, expand, 
 
 **Which fields a visual uses (`fields`).** Power BI shows the field wells (Rows, Values, X-axis, ...) only in the Edit view, and a report opened *inside an app* has no Edit button. Open the same report from its workspace instead: `groups/<workspace>/reports/<id>/<page>` rather than `groups/<workspace>/apps/<app>/reports/<id>/<page>`. Give `powerbi fields` an app report and it derives that workspace URL itself and opens it in a new tab (left open), so you can keep working from the app URL. On a workspace report it switches to Editing, opens the Selection pane, selects each visual from that pane (never by clicking in the visual, so no data point is clicked and no cross-filter applied), reads its wells, then closes the pane and switches back to Viewing. Output per visual: its Selection-pane name, group, visual type, and each field as `'TABLE'[COLUMN]` (with the name shown in the well when it was renamed), plus filters set on that visual (`is (All)` ones and empty wells are left out of the text; `--json` has them). It never saves; Editing changes nothing until someone saves. A page takes about a minute. Needs edit rights on the report. To read another page, pass its name in view mode (`powerbi fields "Rolling Weeks"`).
 
-**Sign-in.** The profile must be signed in to Power BI. The OR work clone (`Profile 1`, see below) already is when its work account is. Use the *work* profile, not a personal one.
+**Sign-in.** The profile must be signed in to Power BI. The work clone (`Profile 1`, see below) already is when its work account is. Use the *work* profile, not a personal one.
 
 **Microsoft sign-in screen (Teams, Outlook and Power BI share it).** A signed-in profile passes through `login.microsoftonline.com` without stopping, and once an account is chosen Microsoft does not ask again for hours, so this only matters after the session lapses. Then:
 
@@ -538,7 +538,7 @@ edgeai powerbi drill 4 up             # Drill up one level (also: next, expand, 
 - If Microsoft then asks for a **password**, a verification (MFA, approval, code) or anything else, the command stops at once with a `SIGN-IN NEEDED` error that names the tab and the step; you complete it in that tab and run the command again. Nothing is ever typed or entered for you.
 - With no usable email, any sign-in page that stays up for more than a few seconds gives the same `SIGN-IN NEEDED` error.
 
-**Which profile.** `Start-EdgeClone.ps1` clones `Default` unless you pass `-ProfileName`; on this machine `Default` is the personal profile and the OR work profile is `Profile 1`, so for Power BI, Teams or Outlook at OR run `.\scripts\Start-EdgeClone.ps1 -ProfileName "Profile 1" -CloneDir "$HOME\.edgeai\profiles\OR" -Port 9334`. `Start-EdgeAISession.ps1` takes the same `-ProfileName` (default `Default`). Check `edge://version` ("Profile path") if your machine numbers profiles differently. `powerbi bookmarks` reads the bookmarks of `--profile` / `EDGE_PROFILE`, else the profile Edge used last.
+**Which profile.** `Start-EdgeClone.ps1` clones `Default` unless you pass `-ProfileName`; for Power BI, Teams or Outlook at work run `.\scripts\Start-EdgeClone.ps1 -ProfileName "<work profile>" -CloneDir "$HOME\.edgeai\profiles\<name>" -Port 9334`. `Start-EdgeAISession.ps1` takes the same `-ProfileName` (default `Default`). Check `edge://version` ("Profile path") to find which profile is the work one. `powerbi bookmarks` reads the bookmarks of `--profile` / `EDGE_PROFILE`, else the profile Edge used last.
 
 **Layout notes.** Parsing uses the visual type class (`visual-pivotTable`, `visual-slicer`, ...) and ARIA roles, not generated class names, and the app navigation pane (`app-navigation-list`). Reports opened from their workspace list their pages in a `Pages` tab list; both layouts are supported by `pages` and `read`. MCP tools: `powerbi_bookmarks`, `powerbi_open`, `powerbi_pages`, `powerbi_read`, `powerbi_fields`, `powerbi_slicers`, `powerbi_slicer`, `powerbi_drill`. The Edge monitor extension cannot run these commands.
 
@@ -581,7 +581,7 @@ edgeai query "#b_results li.b_algo h2 a"
 A target can be a snapshot ref (`12`), `text=Some label`, or a CSS selector (`#email`). Clicks and typing use real, trusted input events through CDP's `Input` domain.
 
 ## Security and compliance (read this)
-- In ATTACH mode the agent acts **as you**, with every session you are signed in to: email, internal tools, admin consoles, banking. Use a dedicated Edge profile or CLONE mode for agent work, and **do not point it at systems that hold customer PII or financial data** unless that has been approved under OR Tech policy.
+- In ATTACH mode the agent acts **as you**, with every session you are signed in to: email, internal tools, admin consoles, banking. Use a dedicated Edge profile or CLONE mode for agent work, and **do not point it at systems that hold customer PII or financial data** unless that has been approved under company policy.
 - The debug endpoint listens on `127.0.0.1` only. While it is enabled, any local process running as your user can connect to it, so turn it off when you are done.
 - If IT manages Edge with the policy `RemoteDebuggingAllowed = 0`, neither mode will work. That is intended, and this tool does not try to get around it.
 - MCP clients should confirm with you before submitting forms, sending messages or making purchases. The server's instructions tell the model to ask first.
