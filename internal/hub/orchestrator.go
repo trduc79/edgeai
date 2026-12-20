@@ -668,6 +668,12 @@ func (m *master) pick(req RunRequest) (*liveProfile, error) {
 		}
 		return nil, fmt.Errorf("unknown profile %q.\n%s", req.Profile, m.listing().Hint)
 	}
+	// Only one profile exists (running or known): there is nothing to choose, so
+	// use it. With two or more the caller must say which.
+	if l := m.listing(); len(l.Profiles) == 1 {
+		req.Profile = l.Profiles[0].Name
+		return m.pick(req)
+	}
 	return nil, fmt.Errorf("NO PROFILE SELECTED.\n%s", m.listing().Hint)
 }
 

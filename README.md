@@ -157,7 +157,8 @@ Every `edgeai` of a user (CLI, MCP servers for several AI clients, the extension
 | A profile is already running in the orchestrator (the only one) | Uses it |
 | Named profile (`--use work`, `EDGEAI_PROFILE`, `edge_open_profile name=work`) was cloned before | Starts its Edge if it is not running, then uses it. Never copies again |
 | `--user-data-dir`, `--endpoint`, `--channel` or the `EDGE_*` variables | Opens that clone folder, endpoint or channel in the orchestrator |
-| Nothing selected and nothing running | Answers **NO PROFILE SELECTED** with the choices: attach (your own Edge, needs the `edge://inspect` tick and one Allow) or clone one of your Edge profiles (first copy takes minutes, you sign in once; it only copies after `--yes` / `confirm=true`) |
+| Nothing selected and nothing running, and only one profile exists (usually just `attach`) | Uses that one; there is nothing to choose |
+| Nothing selected and nothing running, and two or more profiles exist | Answers **NO PROFILE SELECTED** with the choices: attach (your own Edge, needs the `edge://inspect` tick and one Allow) or clone one of your Edge profiles (first copy takes minutes, you sign in once; it only copies after `--yes` / `confirm=true`) |
 
 ```powershell
 edgeai serve                          # start the group now (also: edgeai serve --endpoint http://127.0.0.1:9334)

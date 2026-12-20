@@ -120,10 +120,28 @@ func TestGuard(t *testing.T) {
 
 func TestNoProfileSelectedListsChoices(t *testing.T) {
 	isolate(t)
+	// Two profiles (attach and one clone): the caller has to choose.
+	RememberProfile(Spec{Name: "work", Mode: ModeClone, UserDataDir: t.TempDir()})
 	m := &master{live: map[string]*liveProfile{}, opening: map[string]*sync.Mutex{}}
 	_, err := m.pick(RunRequest{})
 	if err == nil || !contains(err.Error(), "NO PROFILE SELECTED") || !contains(err.Error(), "edge_open_profile") {
 		t.Fatalf("unhelpful answer: %v", err)
+	}
+}
+
+func TestOnlyProfileIsUsedWithoutSelecting(t *testing.T) {
+	isolate(t)
+	// Only the built-in attach profile exists: nothing to choose, so it is used (here
+	// it fails to attach, because no Edge is listening, but it no longer asks to select).
+	// Point the Edge folders at an empty place so the test never reaches the real Edge.
+	empty := t.TempDir()
+	t.Setenv("LOCALAPPDATA", empty)
+	t.Setenv("HOME", empty)
+	t.Setenv("USERPROFILE", empty)
+	m := &master{live: map[string]*liveProfile{}, opening: map[string]*sync.Mutex{}}
+	_, err := m.pick(RunRequest{})
+	if err == nil || contains(err.Error(), "NO PROFILE SELECTED") || !contains(err.Error(), "attach") {
+		t.Fatalf("the only profile was not used: %v", err)
 	}
 }
 
