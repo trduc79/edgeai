@@ -427,6 +427,7 @@ func (b *Browser) NewTab(url string) (Tab, error) {
 	if url == "" {
 		url = "about:blank"
 	}
+	seq := b.ev.mark()
 	id, err := b.createTab(url) // in this owner's own window when the view isolates
 	if err != nil {
 		return Tab{}, err
@@ -438,7 +439,10 @@ func (b *Browser) NewTab(url string) (Tab, error) {
 	sid, err := b.Session(id)
 	if err == nil {
 		if url != "about:blank" {
-			b.waitFresh(sid, 30*time.Second)
+			if _, problem := b.waitFreshSince(sid, seq, 30*time.Second); problem != "" {
+				t, _ := b.tabInfo(id)
+				return t, fmt.Errorf("could not load %s: %s%s", url, problem, networkHint(problem))
+			}
 		} else {
 			b.waitLoad(sid, 5*time.Second)
 		}
@@ -462,23 +466,35 @@ func (b *Browser) CloseTab(tab string) (string, error) {
 	return ShortID(id), nil
 }
 
-// Navigate loads url in a tab and waits for the DOM to be ready.
+// Navigate loads url in a tab and waits for the DOM to be ready. A page that
+// cannot be reached (no network, DNS failure, refused connection, ...) is an
+// error at once, with Edge's own reason, instead of a silent wait.
 func (b *Browser) Navigate(tab, url string) (*Feedback, error) {
 	if !regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*:`).MatchString(url) {
 		url = "https://" + url
 	}
-	return b.observe("navigate", tab, func(sid, _ string) (string, error) {
+	fb, err := b.observe("navigate", tab, func(sid, _ string) (string, error) {
 		var r struct {
 			ErrorText string `json:"errorText"`
 		}
-		if err := b.Call(sid, "Page.navigate", map[string]any{"url": url}, &r); err != nil {
+		if err := b.CallT(sid, "Page.navigate", map[string]any{"url": url}, &r, 15*time.Second); err != nil {
+			if isTimeoutErr(err) {
+				return "", fmt.Errorf("navigation to %s did not start within 15s (Edge is not responding)%s", url, networkHint(err.Error()))
+			}
 			return "", err
 		}
 		if r.ErrorText != "" {
-			return "", fmt.Errorf("navigation to %s failed: %s", url, r.ErrorText)
+			return "", fmt.Errorf("could not load %s: %s%s", url, r.ErrorText, networkHint(r.ErrorText))
 		}
 		return "opened " + url, nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	if fb != nil && fb.LoadError != "" {
+		return fb, fmt.Errorf("could not load %s: %s%s", url, fb.LoadError, networkHint(fb.LoadError))
+	}
+	return fb, nil
 }
 
 // Back goes one step back in history.
@@ -487,9 +503,18 @@ func (b *Browser) Back(tab string) (*Feedback, error) { return b.history("back",
 // Forward goes one step forward in history.
 func (b *Browser) Forward(tab string) (*Feedback, error) { return b.history("forward", tab, 1) }
 
+// loadErr turns a reported page-load failure into an error, so an explicit
+// navigation never looks successful when the page could not be reached.
+func loadErr(fb *Feedback) error {
+	if fb != nil && fb.LoadError != "" {
+		return fmt.Errorf("could not load the page: %s%s", fb.LoadError, networkHint(fb.LoadError))
+	}
+	return nil
+}
+
 // history moves delta entries through the tab's navigation history.
 func (b *Browser) history(name, tab string, delta int) (*Feedback, error) {
-	return b.observe(name, tab, func(sid, _ string) (string, error) {
+	fb, err := b.observe(name, tab, func(sid, _ string) (string, error) {
 		var h struct {
 			CurrentIndex int `json:"currentIndex"`
 			Entries      []struct {
@@ -516,6 +541,10 @@ func (b *Browser) history(name, tab string, delta int) (*Feedback, error) {
 		}
 		return "went forward to " + e.URL, nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return fb, loadErr(fb)
 }
 
 // muteJS mutes (or unmutes) the page's sound from inside the page: media elements, Web Audio contexts, and
@@ -545,48 +574,146 @@ func (b *Browser) Mute(tab string, on bool) (map[string]any, error) {
 
 // Reload reloads the tab's current page.
 func (b *Browser) Reload(tab string) (*Feedback, error) {
-	return b.observe("reload", tab, func(sid, _ string) (string, error) {
+	fb, err := b.observe("reload", tab, func(sid, _ string) (string, error) {
 		if err := b.Call(sid, "Page.reload", nil, nil); err != nil {
 			return "", err
 		}
 		return "reloaded", nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return fb, loadErr(fb)
 }
 
 // waitFresh waits until a newly created tab has replaced its initial empty
+// document.
+func (b *Browser) waitFresh(sid string, max time.Duration) bool {
+	ok, _ := b.waitFreshSince(sid, b.ev.mark(), max)
+	return ok
+}
+
+// waitFreshSince waits until a newly created tab has replaced its initial empty
 // document. The tab's target URL is set to the requested URL immediately, but
 // the page is still the placeholder about:blank (whose readyState is
-// "complete"), so check the document's own location.
-func (b *Browser) waitFresh(sid string, max time.Duration) bool {
+// "complete"), so check the document's own location. It returns early with a
+// problem when the page failed to load (network, DNS, refused, ...) or Edge's
+// error page appeared; "" means only that time ran out.
+func (b *Browser) waitFreshSince(sid string, since int, max time.Duration) (bool, string) {
 	deadline := time.Now().Add(max)
+	strikes := 0
 	for time.Now().Before(deadline) {
 		if b.ev.dialog(sid) != nil {
-			return true
+			return true, ""
+		}
+		if f := b.loadFailure(sid, since); f != "" {
+			return false, f
 		}
 		var r struct{ U, S string }
-		if err := b.evalT(sid, "({U: location.href, S: document.readyState})", &r, 3*time.Second); err == nil &&
-			r.U != "about:blank" && r.U != "" && (r.S == "complete" || r.S == "interactive") {
-			return true
+		err := b.evalT(sid, "({U: location.href, S: document.readyState})", &r, 3*time.Second)
+		switch {
+		case err == nil:
+			strikes = 0
+			if strings.HasPrefix(r.U, "chrome-error://") {
+				return false, "Edge shows its error page (the site could not be reached)"
+			}
+			if r.U != "about:blank" && r.U != "" && (r.S == "complete" || r.S == "interactive") {
+				return true, ""
+			}
+		case isTimeoutErr(err):
+			if strikes++; strikes >= 2 { // 2 x 3s without an answer: the tab is not responding
+				return false, errBlocked.Error()
+			}
 		}
 		time.Sleep(150 * time.Millisecond)
 	}
-	return false
+	return false, ""
 }
 
 // waitLoad waits for readyState interactive/complete; false on timeout or dialog.
 func (b *Browser) waitLoad(sid string, max time.Duration) bool {
+	ok, _ := b.waitLoadSince(sid, b.ev.mark(), max)
+	return ok
+}
+
+// waitLoadSince waits for readyState interactive/complete, watching the events
+// after since: it stops as soon as the main document failed to load and returns
+// Edge's reason, so a dead page is reported in a moment instead of after the
+// whole wait. problem is "" when only the time ran out.
+func (b *Browser) waitLoadSince(sid string, since int, max time.Duration) (bool, string) {
 	deadline := time.Now().Add(max)
+	strikes := 0
 	for time.Now().Before(deadline) {
 		if b.ev.dialog(sid) != nil {
-			return true // blocked by a dialog; reported separately
+			return true, "" // blocked by a dialog; reported separately
+		}
+		if f := b.loadFailure(sid, since); f != "" {
+			return false, f
 		}
 		var state string
-		if err := b.evalT(sid, "document.readyState", &state, 3*time.Second); err == nil && (state == "complete" || state == "interactive") {
-			return true
+		err := b.evalT(sid, "document.readyState", &state, 3*time.Second)
+		switch {
+		case err == nil:
+			strikes = 0
+			if state == "complete" || state == "interactive" {
+				return true, ""
+			}
+		case isTimeoutErr(err):
+			if strikes++; strikes >= 2 { // 2 x 3s without an answer: the tab is not responding
+				return false, errBlocked.Error()
+			}
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	return false
+	return false, ""
+}
+
+// loadFailure is the main-document load error recorded after seq, if any.
+func (b *Browser) loadFailure(sid string, since int) string {
+	for _, e := range b.ev.since(sid, since) {
+		if e.kind == "docfail" && e.text != "" {
+			return e.text
+		}
+	}
+	return ""
+}
+
+// isTimeoutErr reports a CDP call that ran out of time (not a protocol error).
+func isTimeoutErr(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	m := strings.ToLower(err.Error())
+	return strings.Contains(m, "deadline") || strings.Contains(m, "timeout") || strings.Contains(m, "timed out")
+}
+
+// networkHint explains Edge's net:: error in plain words. It is short on
+// purpose: the error itself already names the code.
+func networkHint(errText string) string {
+	t := strings.ToUpper(errText)
+	switch {
+	case strings.Contains(t, "ERR_INTERNET_DISCONNECTED"):
+		return " (this machine has no network connection)"
+	case strings.Contains(t, "ERR_NAME_NOT_RESOLVED"):
+		return " (the host name could not be resolved: check the URL, DNS and VPN)"
+	case strings.Contains(t, "ERR_CONNECTION_REFUSED"):
+		return " (the server refused the connection: is the service running?)"
+	case strings.Contains(t, "ERR_CONNECTION_TIMED_OUT"), strings.Contains(t, "ERR_TIMED_OUT"):
+		return " (the server did not answer: check the network/VPN, the URL, or a firewall)"
+	case strings.Contains(t, "ERR_ADDRESS_UNREACHABLE"):
+		return " (the address is unreachable: check the network/VPN)"
+	case strings.Contains(t, "ERR_CONNECTION_RESET"), strings.Contains(t, "ERR_CONNECTION_CLOSED"):
+		return " (the connection was closed by the server or a proxy)"
+	case strings.Contains(t, "ERR_PROXY"):
+		return " (the proxy did not answer: check the proxy settings)"
+	case strings.Contains(t, "ERR_CERT"):
+		return " (the site's certificate was refused)"
+	case strings.Contains(t, "ERR_BLOCKED_BY_CLIENT"):
+		return " (blocked by an extension or policy)"
+	case strings.Contains(t, "ERR_ABORTED"):
+		return " (the page stopped the request, or it was cancelled)"
+	}
+	return ""
 }
 
 // eval runs JS in the page and JSON-decodes the value into out.
@@ -697,6 +824,7 @@ func (b *Browser) Eval(tab, code string, maxChars int) (*EvalResult, error) {
 	}
 	var r EvalResult
 	userLines := strings.Count(code, "\n") + 1
+	seq := b.ev.mark()
 	before, _ := b.targetURL(id)
 	asExpr := !regexp.MustCompile(`(^|[;{}\s])return\b`).MatchString(code)
 	err = b.EvalIn(sid, evalWrap(code, asExpr), &r)
@@ -728,7 +856,7 @@ func (b *Browser) Eval(tab, code string, maxChars int) (*EvalResult, error) {
 	}
 	if r.URL != before {
 		r.Navigated = r.URL
-		b.waitLoad(sid, 15*time.Second)
+		b.waitLoadSince(sid, seq, 15*time.Second)
 	}
 	return &r, nil
 }

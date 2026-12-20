@@ -328,6 +328,7 @@ The agent's usual loop is: `edge_snapshot` → choose a `[ref]` → `edge_click`
 | Typing | `value` shows what is actually in the field afterwards (passwords masked). There's a warning if the page changed or limited the input. |
 | Ambiguous or disabled targets | A warning that the target matched several elements, or an error saying the element is disabled. |
 | A tab that stopped responding | A clear error within about 3 seconds, instead of hanging. |
+| A page that cannot be reached (no network, DNS failure, connection refused/timeout, proxy or certificate error) | `goto`, `open`, `back`, `forward` and `reload` fail at once with `could not load <url>: net::ERR_…` and a plain-language hint (for example "this machine has no network connection"), instead of waiting for a timeout. Other actions still return their feedback with `loadError` and a warning. |
 | Stale `DevToolsActivePort`, declined consent | A connection error with a hint about the cause. |
 
 ### Dialogs (alert / confirm / prompt)

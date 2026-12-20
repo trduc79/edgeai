@@ -34,6 +34,7 @@ type Feedback struct {
 	Value      *string  `json:"value,omitempty"`
 	PageErrors []string `json:"pageErrors,omitempty"`
 	Warnings   []string `json:"warnings,omitempty"`
+	LoadError  string   `json:"loadError,omitempty"` // the page could not be reached (network, DNS, refused, ...)
 	Next       string   `json:"next,omitempty"`
 	DurationMs int64    `json:"durationMs"`
 }
@@ -319,7 +320,12 @@ func (b *Browser) observe(name, tab string, action func(sid, targetID string) (s
 		}
 	}
 	if started && b.ev.dialog(sid) == nil {
-		if !b.waitLoad(sid, 15*time.Second) {
+		ok, problem := b.waitLoadSince(sid, seq, 15*time.Second)
+		switch {
+		case ok:
+		case problem != "":
+			fb.LoadError = problem // network failure or an unresponsive tab: reported now, not after the wait
+		default:
 			fb.Loading = true
 		}
 	}
@@ -336,8 +342,14 @@ func (b *Browser) observe(name, tab string, action func(sid, targetID string) (s
 		}
 		if t.OpenerID == targetID || fb.NewTab == nil {
 			nsid, err := b.Session(t.TargetID)
-			if err == nil && !b.waitFresh(nsid, 15*time.Second) {
-				fb.Warnings = append(fb.Warnings, "the new tab was still loading after 15s")
+			if err == nil {
+				if ok, problem := b.waitFreshSince(nsid, seq, 15*time.Second); !ok {
+					if problem != "" {
+						fb.Warnings = append(fb.Warnings, "the new tab could not load: "+problem+networkHint(problem))
+					} else {
+						fb.Warnings = append(fb.Warnings, "the new tab was still loading after 15s")
+					}
+				}
 			}
 			nt, _ := b.Select(t.TargetID)
 			fb.NewTab = &nt
@@ -363,7 +375,9 @@ func (b *Browser) observe(name, tab string, action func(sid, targetID string) (s
 		case "doc":
 			fb.Status = e.status
 		case "docfail":
-			fb.Warnings = append(fb.Warnings, "page failed to load: "+e.text)
+			if fb.LoadError == "" {
+				fb.LoadError = e.text
+			}
 		case "error":
 			fb.PageErrors = append(fb.PageErrors, e.text)
 		}
@@ -381,6 +395,9 @@ func (b *Browser) observe(name, tab string, action func(sid, targetID string) (s
 	}
 	if fb.Loading {
 		fb.Warnings = append(fb.Warnings, "page was still loading after 15s")
+	}
+	if fb.LoadError != "" {
+		fb.Warnings = append(fb.Warnings, "the page could not be reached: "+fb.LoadError+networkHint(fb.LoadError))
 	}
 	fb.DurationMs = time.Since(start).Milliseconds()
 	return fb, nil

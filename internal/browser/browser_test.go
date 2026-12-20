@@ -1,8 +1,12 @@
 package browser
 
 import (
+	"context"
+	"fmt"
 	"strings"
 	"testing"
+
+	"edgeai/internal/cdp"
 )
 
 func TestFixLines(t *testing.T) {
@@ -34,6 +38,49 @@ func TestEvalWrapStartsUserCodeOnLine2(t *testing.T) {
 	w := evalWrap("USERCODE", false)
 	if lines := strings.Split(w, "\n"); len(lines) < 2 || lines[1] != "USERCODE" {
 		t.Fatalf("user code must start on line 2 for line mapping")
+	}
+}
+
+func TestLoadFailureSince(t *testing.T) {
+	b := New(cdp.Options{})
+	b.ev.track("s1", "t1")
+	seq := b.ev.mark()
+	if got := b.loadFailure("s1", seq); got != "" {
+		t.Fatalf("no failure yet, got %q", got)
+	}
+	b.ev.mu.Lock()
+	b.ev.add(b.ev.tabs["s1"], logEntry{kind: "docfail", text: "net::ERR_INTERNET_DISCONNECTED"})
+	b.ev.mu.Unlock()
+	if got := b.loadFailure("s1", seq); got != "net::ERR_INTERNET_DISCONNECTED" {
+		t.Fatalf("failure = %q", got)
+	}
+	if got := b.loadFailure("s1", b.ev.mark()); got != "" {
+		t.Fatalf("an event before the mark must not count, got %q", got)
+	}
+}
+
+func TestIsTimeoutErr(t *testing.T) {
+	if !isTimeoutErr(fmt.Errorf("Runtime.evaluate: %w", context.DeadlineExceeded)) {
+		t.Fatal("a wrapped deadline must count as a timeout")
+	}
+	if isTimeoutErr(fmt.Errorf("cdp -32000: target closed")) {
+		t.Fatal("a protocol error is not a timeout")
+	}
+}
+
+func TestNetworkHint(t *testing.T) {
+	cases := map[string]string{
+		"net::ERR_INTERNET_DISCONNECTED": "no network connection",
+		"net::ERR_NAME_NOT_RESOLVED":     "host name could not be resolved",
+		"net::ERR_CONNECTION_REFUSED":    "server refused the connection",
+		"net::ERR_CONNECTION_TIMED_OUT":  "server did not answer",
+		"net::ERR_ABORTED":               "stopped the request",
+		"something else":                 "",
+	}
+	for in, want := range cases {
+		if got := networkHint(in); !strings.Contains(got, want) {
+			t.Errorf("networkHint(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 
