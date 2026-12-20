@@ -74,6 +74,11 @@ Orchestrator (every edgeai of a user shares ~/.edgeai; 3 processes, one master, 
                               start/reuse a known profile; attach = your own Edge (one Allow prompt);
                               clone --profile "Profile 1" [--text <name>] --yes = copy it once and start it
   --use <name>                EDGEAI_PROFILE: which orchestrator profile this command is for
+  doctor                      check this machine and say what is wrong and how to fix it: Edge
+                              policy, Edge executable, ATTACH/CLONE debug port, orchestrator
+                              group, portal and remembered profiles. Read-only (--channel,
+                              --endpoint, --user-data-dir pick what to check). Exits 1 on a
+                              [fail] item, so scripts can test it
 
 Commands:
   mcp                         run as an MCP stdio server (for Claude Desktop, VS Code, Cursor...)
@@ -389,6 +394,14 @@ func main() {
 		os.Exit(2)
 	}
 	cmd, rest := pos[0], pos[1:]
+	if cmd == "doctor" { // read-only: never starts the orchestrator, a clone or Edge
+		rep := hub.Doctor(hub.DoctorOptions{Channel: *channel, Endpoint: *endpoint, UserDataDir: *udd, Version: version})
+		out(rep)
+		if rep.Summary["fail"] > 0 {
+			os.Exit(1)
+		}
+		return
+	}
 	opts := cdp.Options{Endpoint: *endpoint, UserDataDir: *udd, Channel: *channel}
 	browser.MigrateLegacyState()
 	spec, haveSpec := hub.FromOptions(opts)

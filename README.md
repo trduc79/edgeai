@@ -24,7 +24,7 @@ Everything below works from the CLI (`edgeai <command>`) and, where an MCP tool 
 | **Slack** (web, app.slack.com) | Open Slack in the browser; list channels and DMs; read a channel, DM or thread; search; scan recent conversations for text | `slack` `slack open` `slack channels` `slack read` `slack search` `slack find` | `slack_channels` `slack_read` `slack_search` `slack_find` | No, read-only | *Slack on the web* |
 | **Outlook mail** (work and personal) | Open Outlook; list folders and messages; read a message with its conversation; search; mark read/unread; flag/unflag; create a folder; move a message | `mail` `mail open` `mail folders` `mail list` `mail read` `mail search` `mail markread` `mail markunread` `mail flag` `mail unflag` `mail mkfolder` `mail move` | `mail_folders` `mail_list` `mail_read` `mail_search` `mail_mark` `mail_flag` `mail_create_folder` `mail_move` | Marking, flagging, creating a folder and moving only act with `--yes` (MCP: `confirm`); otherwise they preview. Never sends, deletes or renames | *Outlook mail* |
 | **Power BI** | Find and open bookmarked reports; list reports and pages; read a page; list slicers and change them; drill up and down; show the fields behind each visual | `powerbi` `powerbi bookmarks` `powerbi open` `powerbi pages` `powerbi read` `powerbi slicers` `powerbi slicer` `powerbi drill` `powerbi fields` | `powerbi_bookmarks` `powerbi_open` `powerbi_pages` `powerbi_read` `powerbi_slicers` `powerbi_slicer` `powerbi_drill` `powerbi_fields` | Slicers and drilling change the view only, never the saved report. No exports, no saving, no settings | *Power BI* (table below) |
-| **Session and monitor** | One "Allow" prompt per session; keep it attached across restarts; watch it from an Edge extension | `serve` `stop` `session` `portal` `profiles` `profile-open` `mcp` | `edge_profiles` `edge_open_profile` | No | *One "Allow" per session*, *Monitor from an Edge extension* |
+| **Session and monitor** | One "Allow" prompt per session; keep it attached across restarts; watch it from an Edge extension; diagnose a broken setup | `serve` `stop` `session` `portal` `profiles` `profile-open` `doctor` `mcp` | `edge_profiles` `edge_open_profile` | No | *One "Allow" per session*, *Monitor from an Edge extension*, *Diagnosing with `edgeai doctor`* |
 
 ### Power BI at a glance
 
@@ -136,6 +136,16 @@ bin\edgeai.exe status
 ```
 
 Diagnostics: `.\scripts\Test-EdgeDebug.ps1` checks the policy, the Edge version and both modes.
+
+### Diagnosing with `edgeai doctor`
+`edgeai doctor` checks, without starting or changing anything, what usually breaks a setup: Edge's `RemoteDebuggingAllowed` policy, the Edge executable, the profile folder, the ATTACH and CLONE debug ports (a stale `DevToolsActivePort` is named as such), the orchestrator group, the portal and the remembered profiles (a folder that no longer exists). `--channel`, `--endpoint` and `--user-data-dir` pick what to check.
+
+```powershell
+edgeai doctor
+edgeai doctor --channel beta
+```
+
+Every check is one JSON object with a `status` (`ok`, `info`, `warn`, `fail`), a `detail` and, when something is wrong, a `fix`. The summary counts them and the command exits 1 only when a check fails (for example the policy blocks debugging, or Edge is not installed), so a script can test it.
 
 ## One orchestrator for every edgeai: `~/.edgeai`
 Every `edgeai` of a user (CLI, MCP servers for several AI clients, the extension host) shares the folder `~/.edgeai` and talks to **one orchestrator** that owns the connections to Edge. In ATTACH mode Edge asks you to **Allow** every new debugging connection; the orchestrator makes one and everything else goes through it.
@@ -604,7 +614,7 @@ internal/browser/    core driver: tabs, snapshot/refs, input, screenshots, feedb
                      drill.go (drill up/down) (lib.go = in-page JS)
                      each app package wraps *browser.Browser in a Client: outlook.New(b)
 internal/cmds/       command layer shared by CLI, MCP and the session
-internal/hub/        orchestrator group (3 processes, lock, failover), profiles and clones, client (+ tests)
+internal/hub/        orchestrator group (3 processes, lock, failover), profiles and clones, doctor, client (+ tests)
 internal/mcp/        MCP JSON-RPC stdio server (+ tests)
 internal/nativemsg/  native-messaging stdio framing (for the Edge extension)
 extension/           unpacked Edge extension: monitor the session, run basic commands
