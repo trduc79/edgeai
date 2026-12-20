@@ -586,6 +586,9 @@ A target can be a snapshot ref (`12`), `text=Some label`, or a CSS selector (`#e
 - If IT manages Edge with the policy `RemoteDebuggingAllowed = 0`, neither mode will work. That is intended, and this tool does not try to get around it.
 - MCP clients should confirm with you before submitting forms, sending messages or making purchases. The server's instructions tell the model to ask first.
 
+## Roadmap: portable profiles and Edge nodes
+[docs/PLAN.md](docs/PLAN.md) is the proposal (not implemented yet) for secret-free, portable profile templates, profiles edgeai creates itself, and running Edge + edgeai as a node in a container or Kubernetes pod. Its rule: edgeai never copies or moves cookies, passwords, site storage or encryption keys; every target signs in by itself.
+
 ## Layout
 ```
 cmd/edgeai/          CLI + entry point
@@ -607,4 +610,5 @@ scripts/             Start-EdgeClone.ps1, Test-EdgeDebug.ps1, Use-PortableGo.ps1
                      Start-EdgeAISession.ps1 + Register-EdgeAISessionTask.ps1 (keep-alive at logon),
                      Install-EdgeAIExtensionHost.ps1 (register the native-messaging host)
 config/              MCP client config examples
+docs/                design notes and plans (PLAN.md: portable profiles, Edge nodes)
 ```
