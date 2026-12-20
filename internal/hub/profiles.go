@@ -142,6 +142,48 @@ func (r *registry) Remember(s Spec) {
 	_ = r.save(append(list, s))
 }
 
+// LookupProfile finds a remembered profile by name (case-insensitive).
+func LookupProfile(name string) (Spec, bool) {
+	var r registry
+	return r.Lookup(name)
+}
+
+// RememberProfile adds or replaces a profile in the shared registry.
+func RememberProfile(s Spec) {
+	var r registry
+	r.Remember(s)
+}
+
+// ForgetProfile removes a profile from the registry.
+func ForgetProfile(name string) {
+	var r registry
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	list := r.load()
+	kept := list[:0]
+	for _, s := range list {
+		if !strings.EqualFold(s.Name, name) {
+			kept = append(kept, s)
+		}
+	}
+	_ = r.save(kept)
+}
+
+// NameFor is the folder-safe form of a profile name.
+func NameFor(n string) string { return safeName(n) }
+
+// ProfileDir is the user-data-dir of a remembered profile.
+func ProfileDir(name string) (string, bool) {
+	s, ok := LookupProfile(name)
+	if !ok {
+		return "", false
+	}
+	if s.UserDataDir != "" {
+		return s.UserDataDir, true
+	}
+	return filepath.Join(ProfilesDir(), safeName(s.Name)), true
+}
+
 // Known returns the remembered profiles plus clones found on disk that were made before the
 // registry existed (the old %LOCALAPPDATA%\EdgeAIControl folders).
 func (r *registry) Known() []Spec {

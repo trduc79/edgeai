@@ -66,11 +66,11 @@ func SpawnNode(idle time.Duration, size, port int) error {
 
 // Options controls how a client starts the group when none runs.
 type Options struct {
-	Idle time.Duration // idle timeout the group is started with (0 = never)
-	Size int
-	Force bool         // with Port: stop a running orchestrator that listens elsewhere and start one on Port
-	Port int           // port the master's API should listen on (0 = any free one); see ResolvePort
-	Wait time.Duration // how long to wait for a master (default 30s)
+	Idle  time.Duration // idle timeout the group is started with (0 = never)
+	Size  int
+	Force bool          // with Port: stop a running orchestrator that listens elsewhere and start one on Port
+	Port  int           // port the master's API should listen on (0 = any free one); see ResolvePort
+	Wait  time.Duration // how long to wait for a master (default 30s)
 }
 
 // PortEnv overrides the --port flag.

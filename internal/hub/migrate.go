@@ -17,13 +17,13 @@ import (
 
 // MoveStep is one clone folder of a migration.
 type MoveStep struct {
-	Name     string `json:"name"`
-	From     string `json:"from"`
-	To       string `json:"to"`
-	Running  bool   `json:"running"`  // an Edge is using it and will be closed first
-	Skipped  string `json:"skipped,omitempty"`
-	Moved    bool   `json:"moved,omitempty"`
-	Closed   bool   `json:"closed,omitempty"`
+	Name    string `json:"name"`
+	From    string `json:"from"`
+	To      string `json:"to"`
+	Running bool   `json:"running"` // an Edge is using it and will be closed first
+	Skipped string `json:"skipped,omitempty"`
+	Moved   bool   `json:"moved,omitempty"`
+	Closed  bool   `json:"closed,omitempty"`
 }
 
 type edgeProc struct {

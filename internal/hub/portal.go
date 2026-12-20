@@ -11,10 +11,10 @@ package hub
 
 import (
 	"crypto/subtle"
-	"encoding/binary"
-	"errors"
 	_ "embed"
+	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -414,12 +414,12 @@ func (m *master) info() map[string]any {
 	m.mu.Unlock()
 
 	type nodeInfo struct {
-		PID    int    `json:"pid"`
-		Alive  bool   `json:"alive"`
-		AgeSec int    `json:"ageSec"`
-		Role   string `json:"role"`
-		Commit string `json:"commit"`
-		Differs bool  `json:"differs"` // built from another commit than the master
+		PID     int    `json:"pid"`
+		Alive   bool   `json:"alive"`
+		AgeSec  int    `json:"ageSec"`
+		Role    string `json:"role"`
+		Commit  string `json:"commit"`
+		Differs bool   `json:"differs"` // built from another commit than the master
 	}
 	nodes := []nodeInfo{}
 	ents, _ := os.ReadDir(nodesDir())

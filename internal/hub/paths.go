@@ -28,6 +28,10 @@ func LogPath() string { return filepath.Join(Dir(), "orchestrator.log") }
 // user-data-dir of one clone.
 func ProfilesDir() string { return filepath.Join(Dir(), "profiles") }
 
+// TemplatesDir is where portable, secret-free profile templates live:
+// ~/.edgeai/templates/<name>. An instance lives under ProfilesDir().
+func TemplatesDir() string { return filepath.Join(Dir(), "templates") }
+
 // legacyProfilesDir is where clones lived before: %LOCALAPPDATA%\EdgeAIControl (made by Start-EdgeClone.ps1).
 func legacyProfilesDir() string {
 	if os.Getenv("EDGEAI_STATE_DIR") != "" { // tests and relocated state: no machine-wide legacy folder
