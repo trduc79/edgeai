@@ -91,6 +91,28 @@ func TestLoadAliasesRejectsInvalidAliasAndDuplicateUsername(t *testing.T) {
 	}
 }
 
+func TestConfiguredVMPrefersGouiAndNormalizesAliasCase(t *testing.T) {
+	t.Setenv("EDGEAI_CYBERARK_PROD_VM", "edge-vm")
+	t.Setenv("GOUI_CYBERARK_PROD_VM", "goui-vm")
+	if got := configuredVM("PrOd"); got != "goui-vm" {
+		t.Errorf("configuredVM = %q", got)
+	}
+	t.Setenv("GOUI_CYBERARK_PROD_VM", "")
+	if got := configuredVM("PROD"); got != "edge-vm" {
+		t.Errorf("fallback configuredVM = %q", got)
+	}
+}
+
+func TestChooserMachines(t *testing.T) {
+	machines := chooserMachines(map[string]any{"machines": []any{
+		map[string]any{"index": float64(0), "name": "machine-one"},
+		map[string]any{"index": float64(1), "name": "machine-two"},
+	}})
+	if len(machines) != 2 || machines[1].Index != 1 || machines[1].Name != "machine-two" {
+		t.Fatalf("chooserMachines = %+v", machines)
+	}
+}
+
 func TestEnvironmentDoesNotExposeValueInError(t *testing.T) {
 	const secret = "https://private.invalid"
 	t.Setenv(baseEnv, secret)

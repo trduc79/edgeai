@@ -425,9 +425,11 @@ func tools(run cmds.Runner, allowEval bool) []tool {
 			"Call first WITHOUT confirm to preview the exact row and ask the user; only call again with confirm=true after they agree. " +
 			"The tool clicks the application's Connect action but never reads a password.",
 			schema(map[string]any{"account": desc(pStr, "The configured key from cyberark_accounts; never the real CyberArk username"),
+				"vm":      desc(pStr, "Machine name when CyberArk offered several choices. Matching is case-insensitive; omit to use EDGEAI_CYBERARK_<ALIAS>_VM or receive the available names"),
 				"confirm": desc(pBool, "true = click Connect and request the RDP download. Omit or false = preview only"), "tab": pTab}, "account"),
 			cyberarkCmd("connect", func(a args, r *cmds.Request) {
 				r.Args = append(r.Args, a.str("account"))
+				r.VM = a.str("vm")
 				r.Yes = a.boolean("confirm")
 			})},
 	)

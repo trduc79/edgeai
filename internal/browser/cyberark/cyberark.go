@@ -88,11 +88,19 @@ type Accounts struct {
 }
 
 type ConnectResult struct {
-	Preview  bool    `json:"preview"`
-	Account  Account `json:"account"`
-	Feedback any     `json:"feedback,omitempty"`
-	Next     string  `json:"next,omitempty"`
-	Tab      string  `json:"tab"`
+	Preview    bool      `json:"preview"`
+	Account    Account   `json:"account"`
+	Feedback   any       `json:"feedback,omitempty"`
+	VM         string    `json:"vm,omitempty"`
+	VMs        []Machine `json:"vms,omitempty"`
+	VMRequired bool      `json:"vmRequired,omitempty"`
+	Next       string    `json:"next,omitempty"`
+	Tab        string    `json:"tab"`
+}
+
+type Machine struct {
+	Index int    `json:"index"`
+	Name  string `json:"name"`
 }
 
 func (b *Client) call(sid, method string, out any) error {
@@ -177,6 +185,14 @@ func aliasRows(rows []Account, aliases map[string]string) []Account {
 		out = append(out, row)
 	}
 	return out
+}
+
+func configuredVM(alias string) string {
+	name := strings.ToUpper(alias)
+	if value := strings.TrimSpace(os.Getenv("GOUI_CYBERARK_" + name + "_VM")); value != "" {
+		return value
+	}
+	return strings.TrimSpace(os.Getenv("EDGEAI_CYBERARK_" + name + "_VM"))
 }
 
 func (b *Client) findTab(cfg Config, explicit string) (sid, id string, err error) {
@@ -385,7 +401,72 @@ func pickAccount(rows []Account, which string) (Account, error) {
 	return Account{}, fmt.Errorf("cyberark connect: key %q is not configured or available (available: %s)", which, strings.Join(available, ", "))
 }
 
-func (b *Client) Connect(o Opts, which string, confirm bool) (*ConnectResult, error) {
+func (b *Client) vmChooser(sid string) (map[string]any, error) {
+	var chooser map[string]any
+	err := b.call(sid, "chooser()", &chooser)
+	return chooser, err
+}
+
+func (b *Client) selectVM(sid, name string) (string, error) {
+	var selection struct {
+		OK      bool
+		Open    bool
+		Name    string
+		Error   string
+		X       float64
+		Y       float64
+		Confirm *struct {
+			X float64
+			Y float64
+		}
+		Machines []Machine
+	}
+	if err := b.call(sid, "chooseVM("+browser.JSArg(name)+")", &selection); err != nil {
+		return "", err
+	}
+	if !selection.OK {
+		if selection.Error != "" {
+			names := make([]string, 0, len(selection.Machines))
+			for _, machine := range selection.Machines {
+				names = append(names, machine.Name)
+			}
+			if len(names) > 0 {
+				return "", fmt.Errorf("%s (available: %s)", selection.Error, strings.Join(names, ", "))
+			}
+			return "", errors.New(selection.Error)
+		}
+		return "", errors.New("the CyberArk VM chooser is no longer open")
+	}
+	if err := b.Mouse(sid, selection.X, selection.Y, "left"); err != nil {
+		return "", err
+	}
+	b.Tick(sid, 500*time.Millisecond)
+	if selection.Confirm != nil {
+		if err := b.Mouse(sid, selection.Confirm.X, selection.Confirm.Y, "left"); err != nil {
+			return "", err
+		}
+		b.Tick(sid, 750*time.Millisecond)
+	}
+	return selection.Name, nil
+}
+
+func chooserMachines(raw map[string]any) []Machine {
+	items, _ := raw["machines"].([]any)
+	out := make([]Machine, 0, len(items))
+	for _, item := range items {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		name, _ := m["name"].(string)
+		if name != "" {
+			out = append(out, Machine{Index: len(out), Name: name})
+		}
+	}
+	return out
+}
+
+func (b *Client) Connect(o Opts, which, requestedVM string, confirm bool) (*ConnectResult, error) {
 	accounts, err := b.List(o)
 	if err != nil {
 		return nil, err
@@ -397,6 +478,43 @@ func (b *Client) Connect(o Opts, which string, confirm bool) (*ConnectResult, er
 	sid, _, err := b.On(accounts.Tab)
 	if err != nil {
 		return nil, err
+	}
+	result := &ConnectResult{Account: account, Preview: !confirm, Tab: accounts.Tab}
+	if !confirm {
+		result.Next = "No download was requested. Call again with confirm=true after the user agrees."
+		return result, nil
+	}
+	desiredVM := strings.TrimSpace(requestedVM)
+	if desiredVM == "" {
+		desiredVM = configuredVM(account.Alias)
+	}
+	choose := func() (handled bool, err error) {
+		chooser, e := b.vmChooser(sid)
+		if e != nil {
+			return false, e
+		}
+		open, _ := chooser["open"].(bool)
+		if !open {
+			return false, nil
+		}
+		result.VMs = chooserMachines(chooser)
+		if desiredVM == "" {
+			result.VMRequired = true
+			result.Next = "CyberArk asked which machine to use. Choose one of vms, then call cyberark_connect again with vm set and confirm=true."
+			return true, nil
+		}
+		name, e := b.selectVM(sid, desiredVM)
+		if e != nil {
+			return true, e
+		}
+		result.VM = name
+		result.Next = "The configured or requested VM was selected. Accept Edge's download prompt if it is shown."
+		return true, nil
+	}
+	if handled, err := choose(); err != nil {
+		return nil, err
+	} else if handled {
+		return result, nil
 	}
 	var prepared struct {
 		OK      bool
@@ -412,15 +530,27 @@ func (b *Client) Connect(o Opts, which string, confirm bool) (*ConnectResult, er
 	if !prepared.OK {
 		return nil, errors.New(prepared.Error)
 	}
-	result := &ConnectResult{Account: account, Preview: !confirm, Tab: accounts.Tab}
-	if !confirm {
-		result.Next = "No download was requested. Call again with confirm=true after the user agrees."
-		return result, nil
-	}
 	if err := b.Mouse(sid, prepared.X, prepared.Y, "left"); err != nil {
 		return nil, err
 	}
-	b.Tick(sid, 750*time.Millisecond)
+	deadline := time.Now().Add(8 * time.Second)
+	for {
+		b.Tick(sid, 500*time.Millisecond)
+		chooser, e := b.vmChooser(sid)
+		if e != nil {
+			return nil, e
+		}
+		if open, _ := chooser["open"].(bool); open {
+			if handled, e := choose(); e != nil {
+				return nil, e
+			} else if handled {
+				return result, nil
+			}
+		}
+		if time.Now().After(deadline) {
+			break
+		}
+	}
 	state, stateErr := b.state(sid)
 	feedback := map[string]any{"action": "click", "x": prepared.X, "y": prepared.Y}
 	if stateErr == nil {

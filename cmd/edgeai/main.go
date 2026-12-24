@@ -162,7 +162,9 @@ CyberArk web automation (configured with EDGEAI_CYBERARK_URL):
   cyberark open               open the configured accounts page and follow its SAML sign-in redirect
   cyberark accounts           list account rows with a Connect action
   cyberark connect <account>  preview connecting to the account identified by index or text
-                              --yes actually requests the RDP download (no password is read)
+                              --yes actually requests the RDP download (no password is read).
+                              If several machines are offered, use --vm <name>; otherwise the
+                              names are returned for the user to choose
 
 Power BI on the web (app.powerbi.com; reads, and changes slicers: view state only, never saved; no exports):
   powerbi [status]            which Power BI tab is used, signed in, report and page open
@@ -358,6 +360,7 @@ func main() {
 	var pointIndex string
 	fs.StringVar(&pointIndex, "index", "", "")
 	pointText := fs.String("text", "", "")
+	vm := fs.String("vm", "", "")
 
 	// Allow flags anywhere: split argv into flags and positionals.
 	var flagArgs, pos []string
@@ -567,7 +570,7 @@ func main() {
 	req := cmds.Request{Cmd: cmd, Args: rest, Tab: *tab, Force: *force, Submit: *submit, Append: *appendText,
 		Full: *full, Main: *mainOnly, Selector: *selector, Max: *maxChars, Limit: *limit, Chars: *chars, OnDialog: *onDialog,
 		Account: *account, Since: *since, Pages: *pages, Kind: *kind, Chats: *nChats, JSON: *asJSON, Thread: *thread, Preserve: *preserveRead,
-		Profile: *profile, NewTab: *newTab, Folder: *folder, Unread: *unread, Report: *report, Email: *loginEmail, Index: pointIndex, Text: *pointText, To: *moveTo, ToMailbox: *toMailbox, Yes: *yes, All: *all, Refresh: *refresh, Dax: *dax, Table: *tableOnly, Parent: *parent, Mailbox: *mailbox}
+		Profile: *profile, NewTab: *newTab, Folder: *folder, Unread: *unread, Report: *report, Email: *loginEmail, Index: pointIndex, Text: *pointText, VM: *vm, To: *moveTo, ToMailbox: *toMailbox, Yes: *yes, All: *all, Refresh: *refresh, Dax: *dax, Table: *tableOnly, Parent: *parent, Mailbox: *mailbox}
 	switch cmd {
 	case "eval":
 		if *file != "" {
