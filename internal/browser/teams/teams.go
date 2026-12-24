@@ -460,7 +460,7 @@ type paneState struct {
 // teamsLoad collects messages of the open chat, scrolling up for older ones
 // until it has want messages, reaches since, has done pages extra loads, hits
 // the start of the conversation, or the deadline passes.
-func (b *Client) teamsLoad(sid string, want int, since time.Time, pages int, deadline time.Time) (title string, msgs []TeamsMessage, complete bool, err error) {
+func (b *Client) teamsLoad(sid string, want int, since time.Time, pages int, deadline time.Time) (title string, msgs []TeamsMessage, complete, timedOut bool, err error) {
 	byID := map[string]TeamsMessage{}
 	collect := func() (paneState, error) {
 		var p paneState
@@ -487,22 +487,26 @@ func (b *Client) teamsLoad(sid string, want int, since time.Time, pages int, dea
 	}
 	p, err := collect()
 	if err != nil {
-		return "", nil, false, err
+		return "", nil, false, false, err
 	}
 	title = p.Title
 	if !p.HasPane {
-		return title, nil, false, errors.New("no message pane is open in Teams (open a chat first, or name one)")
+		return title, nil, false, false, errors.New("no message pane is open in Teams (open a chat first, or name one)")
 	}
 	stuck := 0
 	for done := 0; ; done++ {
 		need := len(byID) < want || (!since.IsZero() && (oldest().IsZero() || oldest().After(since))) || done < pages
-		if !need || time.Now().After(deadline) {
+		if !need {
+			break
+		}
+		if time.Now().After(deadline) {
+			timedOut = true
 			break
 		}
 		n, o := len(byID), oldest()
 		var ok struct{ OK bool }
 		if err := b.teamsCall(sid, "older()", &ok); err != nil {
-			return title, nil, false, err
+			return title, nil, false, timedOut, err
 		}
 		// Wait for older messages to arrive: up to ~6s while Teams shows its
 		// progress bar, but only ~1s when nothing is loading.
@@ -510,7 +514,7 @@ func (b *Client) teamsLoad(sid string, want int, since time.Time, pages int, dea
 		for w := 0; w < 24 && !grew; w++ {
 			b.Tick(sid, 250*time.Millisecond)
 			if p, err = collect(); err != nil {
-				return title, nil, false, err
+				return title, nil, false, timedOut, err
 			}
 			grew = len(byID) > n || oldest().Before(o)
 			if !grew && !p.Loading && w >= 4 {
@@ -547,7 +551,7 @@ func (b *Client) teamsLoad(sid string, want int, since time.Time, pages int, dea
 			prev = msgs[i].Author
 		}
 	}
-	return title, msgs, complete, nil
+	return title, msgs, complete, timedOut, nil
 }
 
 // teamsOpenThread shows the whole thread of channel post mid, scrolling the
@@ -632,7 +636,7 @@ func (b *Client) TeamsRead(o TeamsOpts, chat string) (*TeamsChatLog, error) {
 	if !o.Since.IsZero() {
 		want = 0 // load back to since instead
 	}
-	title, msgs, complete, err := b.teamsLoad(sid, want, o.Since, o.Pages, deadline)
+	title, msgs, complete, timedOut, err := b.teamsLoad(sid, want, o.Since, o.Pages, deadline)
 	if err != nil {
 		return nil, err
 	}
@@ -677,7 +681,7 @@ func (b *Client) TeamsRead(o TeamsOpts, chat string) (*TeamsChatLog, error) {
 	if len(msgs) > 0 {
 		log.From, log.To = localTime(msgs[0].t()), localTime(msgs[len(msgs)-1].t())
 	}
-	if time.Now().After(deadline) {
+	if timedOut {
 		log.Warnings = append(log.Warnings, "stopped loading older messages at the time limit; use --since to narrow the range")
 	}
 	return log, nil
@@ -871,7 +875,7 @@ func (b *Client) waitSearch(sid, prevFirst string, deadline time.Time) (searchSt
 			lastSig, same = sig, 0
 		}
 	}
-	return st, nil
+	return st, fmt.Errorf("timed out waiting for Teams search results (inSearch=%v busy=%v cards=%d noResults=%v)", st.InSearch, st.Busy, st.Cards, st.NoResults)
 }
 
 // TeamsSearch runs a search in the Teams search box and returns the results of
@@ -934,17 +938,26 @@ func (b *Client) TeamsSearch(o TeamsOpts, query string) (map[string]any, error) 
 	}
 	var results []TeamsSearchResult
 	pages := 1
+	var warning string
 	for {
 		var page []TeamsSearchResult
 		if err := b.teamsCall(sid, "searchResults()", &page); err != nil {
 			return nil, err
 		}
 		results = append(results, page...)
-		if len(results) >= o.Limit || !ss.HasNext || time.Now().After(deadline) {
+		if len(results) >= o.Limit || !ss.HasNext {
+			break
+		}
+		if time.Now().After(deadline) {
+			warning = "stopped loading search pages at the time limit; raise --limit carefully or narrow the query"
 			break
 		}
 		var r struct{ OK bool }
-		if err := b.teamsCall(sid, "searchNext()", &r); err != nil || !r.OK {
+		if err := b.teamsCall(sid, "searchNext()", &r); err != nil {
+			warning = fmt.Sprintf("could not load the next search page after page %d: %v", pages, err)
+			break
+		} else if !r.OK {
+			warning = fmt.Sprintf("Teams did not load the next search page after page %d", pages)
 			break
 		}
 		pages++
@@ -958,6 +971,9 @@ func (b *Client) TeamsSearch(o TeamsOpts, query string) (map[string]any, error) 
 	}
 	out := map[string]any{"account": st.Flavor, "query": query, "kind": kind, "count": len(results),
 		"results": results, "tabs": tabs, "pages": pages}
+	if warning != "" {
+		out["warning"] = warning
+	}
 	if more {
 		out["more"] = "more results exist; raise --limit"
 	}
@@ -1026,7 +1042,7 @@ func (b *Client) TeamsFind(o TeamsOpts, text string) (map[string]any, error) {
 		if !o.Since.IsZero() {
 			want = 0
 		}
-		_, msgs, complete, err := b.teamsLoad(sid, want, o.Since, o.Pages, deadline)
+		_, msgs, complete, timedOut, err := b.teamsLoad(sid, want, o.Since, o.Pages, deadline)
 		restore()
 		if err != nil {
 			scanned = append(scanned, map[string]any{"chat": c.Title, "error": err.Error()})
@@ -1049,6 +1065,9 @@ func (b *Client) TeamsFind(o TeamsOpts, text string) (map[string]any, error) {
 			hits = append(hits, h)
 		}
 		s := map[string]any{"chat": c.Title, "messages": n, "complete": complete}
+		if timedOut {
+			s["warning"] = "stopped loading older messages at the time limit"
+		}
 		if len(msgs) > 0 {
 			s["from"] = localTime(msgs[0].t())
 		}
