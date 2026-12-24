@@ -1,9 +1,14 @@
 package cyberark
 
 import (
+	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"edgeai/internal/browser"
+	"edgeai/internal/cdp"
 )
 
 func TestLoadConfigRequiresEnvironmentURL(t *testing.T) {
@@ -100,6 +105,54 @@ func TestConfiguredVMPrefersGouiAndNormalizesAliasCase(t *testing.T) {
 	t.Setenv("GOUI_CYBERARK_PROD_VM", "")
 	if got := configuredVM("PROD"); got != "edge-vm" {
 		t.Errorf("fallback configuredVM = %q", got)
+	}
+}
+
+func TestConfiguredEmailUsesPrivateEnvironment(t *testing.T) {
+	t.Setenv(emailEnv, " user@example.test ")
+	client := New(browser.New(cdp.Options{}))
+	if got := client.configuredEmail(); got != "user@example.test" {
+		t.Errorf("configuredEmail = %q", got)
+	}
+}
+
+func TestConfiguredEmailFallsBackToEdgeProfile(t *testing.T) {
+	t.Setenv(emailEnv, "")
+	dir := t.TempDir()
+	localState := `{"profile":{"last_used":"Default","info_cache":{"Default":{"user_name":"profile@example.test"}}}}`
+	if err := os.WriteFile(filepath.Join(dir, "Local State"), []byte(localState), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	client := New(browser.New(cdp.Options{UserDataDir: dir}))
+	if got := client.configuredEmail(); got != "profile@example.test" {
+		t.Errorf("configuredEmail = %q", got)
+	}
+}
+
+func TestRedactPrivateEmailFromOutput(t *testing.T) {
+	const email = "User@example.test"
+	for _, value := range []string{email, url.QueryEscape(email)} {
+		if got := redactPrivateEmail("sign in as "+value, email); strings.Contains(strings.ToLower(got), strings.ToLower(value)) {
+			t.Errorf("redactPrivateEmail(%q) = %q", value, got)
+		}
+	}
+}
+
+func TestPasskeyWindowClassification(t *testing.T) {
+	for _, tc := range []struct {
+		title, class string
+		want         bool
+	}{
+		{"Windows Security", "Credential Dialog Xaml Host", true},
+		{"", "Credential Dialog Xaml Host", true},
+		{"Use your passkey", "Chrome_WidgetWin_1", true},
+		{"Security key", "Xaml_WindowedPopupClass", true},
+		{"Microsoft Edge", "Chrome_WidgetWin_1", false},
+		{"Windows Security", "ApplicationFrameWindow", false},
+	} {
+		if got := isPasskeyWindow(tc.title, tc.class); got != tc.want {
+			t.Errorf("isPasskeyWindow(%q, %q) = %v", tc.title, tc.class, got)
+		}
 	}
 }
 

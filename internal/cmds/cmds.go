@@ -297,10 +297,12 @@ func runCyberArk(b *browser.Browser, r Request) (any, error) {
 		return client.Open(opts)
 	case "accounts":
 		return client.List(opts)
+	case "keepalive":
+		return client.KeepAlive(opts)
 	case "connect":
 		return client.Connect(opts, strings.Join(r.Args[1:], " "), r.VM, r.Yes)
 	default:
-		return nil, fmt.Errorf("cyberark: unknown subcommand %q (open, accounts, connect)", sub)
+		return nil, fmt.Errorf("cyberark: unknown subcommand %q (open, accounts, connect, keepalive)", sub)
 	}
 }
 

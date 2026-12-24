@@ -16,6 +16,7 @@ import (
 const (
 	baseEnv      = "GOUI_CYBERARK_URL"
 	edgeBaseEnv  = "EDGEAI_CYBERARK_URL"
+	emailEnv     = "EDGEAI_CYBERARK_EMAIL"
 	accountsPath = "/PasswordVault/v10/Accounts"
 	loginPath    = "/PasswordVault/v10/logon"
 	samlPath     = "/PasswordVault/v10/logon/saml"
@@ -91,11 +92,18 @@ type ConnectResult struct {
 	Preview    bool      `json:"preview"`
 	Account    Account   `json:"account"`
 	Feedback   any       `json:"feedback,omitempty"`
-	VM         string    `json:"vm,omitempty"`
+	VM         string    `json:"-"`
 	VMs        []Machine `json:"vms,omitempty"`
 	VMRequired bool      `json:"vmRequired,omitempty"`
 	Next       string    `json:"next,omitempty"`
 	Tab        string    `json:"tab"`
+}
+
+type KeepAliveResult struct {
+	Tab      string `json:"tab"`
+	Resumed  bool   `json:"resumed,omitempty"`
+	Ready    bool   `json:"ready"`
+	AuthWait bool   `json:"authWait,omitempty"`
 }
 
 type Machine struct {
@@ -195,6 +203,23 @@ func configuredVM(alias string) string {
 	return strings.TrimSpace(os.Getenv("EDGEAI_CYBERARK_" + name + "_VM"))
 }
 
+func (b *Client) configuredEmail() string {
+	if email := strings.TrimSpace(os.Getenv(emailEnv)); email != "" {
+		return email
+	}
+	return strings.TrimSpace(browser.ProfileEmail(b.Opts, ""))
+}
+
+func redactPrivateEmail(value, email string) string {
+	if email == "" {
+		return value
+	}
+	for _, private := range []string{email, url.QueryEscape(email)} {
+		value = regexp.MustCompile(`(?i)`+regexp.QuoteMeta(private)).ReplaceAllString(value, "[redacted]")
+	}
+	return value
+}
+
 func (b *Client) findTab(cfg Config, explicit string) (sid, id string, err error) {
 	if explicit != "" {
 		sid, id, err = b.On(explicit)
@@ -242,8 +267,92 @@ func status(tab, title string, state PageState, cfg Config) Status {
 	next := ""
 	if auth {
 		next = "Finish authentication in Edge, then call cyberark_accounts."
+	} else if ready {
+		next = "CyberArk is ready; call cyberark_accounts."
 	}
 	return Status{Tab: tab, URL: state.URL, Title: title, Ready: ready, AuthRequired: auth, Next: next}
+}
+
+func (b *Client) advanceLogin(sid, email string, submitAllowed bool) (string, error) {
+	var login struct {
+		Kind  string
+		Found bool
+		X     float64
+		Y     float64
+	}
+	if err := b.call(sid, "prepareLogin("+browser.JSArg(email)+","+fmt.Sprint(submitAllowed)+")", &login); err != nil {
+		return "", errors.New(redactPrivateEmail(err.Error(), email))
+	}
+	if !login.Found {
+		return "", nil
+	}
+	switch login.Kind {
+	case "account", "passkey":
+		if err := b.Mouse(sid, login.X, login.Y, "left"); err != nil {
+			return "", err
+		}
+		b.Tick(sid, time.Second)
+		return login.Kind, nil
+	case "email":
+		if err := b.Mouse(sid, login.X, login.Y, "left"); err != nil {
+			return "", err
+		}
+		b.Tick(sid, 100*time.Millisecond)
+		if err := b.CallWatch(sid, "Input.insertText", map[string]any{"text": email}, nil); err != nil {
+			return "", errors.New(redactPrivateEmail(err.Error(), email))
+		}
+		var filled bool
+		if err := b.EvalIn(sid, `!!document.querySelector("#i0116")?.value`, &filled); err != nil {
+			return "", err
+		}
+		if !filled {
+			for _, char := range email {
+				if err := b.KeyEvent(sid, string(char), true, 0); err != nil {
+					return "", err
+				}
+				if err := b.KeyEvent(sid, string(char), false, 0); err != nil {
+					return "", err
+				}
+			}
+			if err := b.EvalIn(sid, `!!document.querySelector("#i0116")?.value`, &filled); err != nil {
+				return "", err
+			}
+			if !filled {
+				setEmail := `(value => {
+					const input = document.querySelector("#i0116");
+					if (!input) return false;
+					const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+					setter.call(input, value);
+					input.dispatchEvent(new Event("input", { bubbles: true }));
+					input.dispatchEvent(new Event("change", { bubbles: true }));
+					return !!input.value;
+				})(` + browser.JSArg(email) + `)`
+				if err := b.EvalIn(sid, setEmail, &filled); err != nil {
+					return "", errors.New(redactPrivateEmail(err.Error(), email))
+				}
+				if !filled {
+					return "", errors.New("the Microsoft login email field did not accept the configured email")
+				}
+			}
+		}
+		var next struct {
+			Found bool
+			X     float64
+			Y     float64
+		}
+		if err := b.call(sid, "loginNext()", &next); err != nil {
+			return "", errors.New(redactPrivateEmail(err.Error(), email))
+		}
+		if !next.Found {
+			return "", errors.New("the Microsoft login email was entered, but the Next button is unavailable")
+		}
+		if err := b.Mouse(sid, next.X, next.Y, "left"); err != nil {
+			return "", err
+		}
+		b.Tick(sid, time.Second)
+		return login.Kind, nil
+	}
+	return "", nil
 }
 
 func (b *Client) Open(o Opts) (*Status, error) {
@@ -256,7 +365,7 @@ func (b *Client) Open(o Opts) (*Status, error) {
 		if o.Tab != "" {
 			return nil, err
 		}
-		tab, createErr := b.NewTab(cfg.Accounts.String())
+		tab, createErr := b.NewTab(cfg.SAML.String())
 		if createErr != nil {
 			return nil, createErr
 		}
@@ -266,20 +375,54 @@ func (b *Client) Open(o Opts) (*Status, error) {
 			return nil, err
 		}
 	} else {
-		if _, err := b.Navigate(id, cfg.Accounts.String()); err != nil {
+		if _, err := b.Navigate(id, cfg.SAML.String()); err != nil {
 			return nil, err
 		}
 	}
 	_ = b.Visible(sid, id)
 	var st PageState
+	email := b.configuredEmail()
 	deadline := time.Now().Add(10 * time.Second)
+	if email != "" {
+		deadline = time.Now().Add(90 * time.Second)
+	}
+	submitted := false
+	passkeyStarted := false
+	passkeySeen := false
+	var readySince time.Time
 	for {
 		st, err = b.state(sid)
 		if err != nil {
 			return nil, err
 		}
 		s := status(browser.ShortID(id), st.Title, st, cfg)
-		if s.Ready || s.AuthRequired {
+		if s.Ready {
+			if readySince.IsZero() {
+				readySince = time.Now()
+			} else if time.Since(readySince) >= 30*time.Second {
+				break
+			}
+		} else {
+			readySince = time.Time{}
+		}
+		if browser.IsMicrosoftLoginHost(st.Hostname) && email != "" {
+			if !submitted || !passkeyStarted {
+				kind, advanceErr := b.advanceLogin(sid, email, !submitted)
+				if advanceErr != nil {
+					return nil, advanceErr
+				}
+				switch kind {
+				case "email", "account":
+					submitted = true
+				case "passkey":
+					passkeyStarted = true
+				}
+			}
+			if !passkeySeen && bringPasskeyWindow() {
+				passkeySeen = true
+			}
+		}
+		if s.AuthRequired && email == "" {
 			break
 		}
 		if strings.EqualFold(st.Hostname, cfg.Origin.Hostname()) && strings.TrimRight(st.Path, "/") == loginPath {
@@ -294,6 +437,15 @@ func (b *Client) Open(o Opts) (*Status, error) {
 	}
 	short := browser.ShortID(id)
 	result := status(short, st.Title, st, cfg)
+	if passkeySeen && result.AuthRequired {
+		result.Next = "The passkey prompt was brought to the foreground. Complete it in Windows Security, then call cyberark_accounts."
+	} else if email != "" && result.AuthRequired {
+		result.Next = "CyberArk is still waiting for authentication; complete the sign-in prompt in Edge, then call cyberark_accounts."
+	} else if result.AuthRequired {
+		result.Next = "No CyberArk email is configured and no Edge profile email was found. Sign in manually in Edge, then call cyberark_accounts."
+	}
+	result.URL = redactPrivateEmail(result.URL, email)
+	result.Title = redactPrivateEmail(result.Title, email)
 	return &result, nil
 }
 
@@ -309,6 +461,40 @@ func (b *Client) attach(o Opts) (Config, string, string, PageState, error) {
 	_ = b.Visible(sid, id)
 	st, err := b.state(sid)
 	return cfg, sid, id, st, err
+}
+
+func (b *Client) KeepAlive(o Opts) (*KeepAliveResult, error) {
+	cfg, sid, id, st, err := b.attach(o)
+	if err != nil {
+		return nil, err
+	}
+	result := &KeepAliveResult{
+		Tab:      browser.ShortID(id),
+		Ready:    strings.EqualFold(st.Hostname, cfg.Origin.Hostname()) && st.Path == accountsPath,
+		AuthWait: browser.IsMicrosoftLoginHost(st.Hostname),
+	}
+	if !result.Ready {
+		return result, nil
+	}
+	var prompt struct {
+		Found bool
+		Error string
+		X     float64
+		Y     float64
+	}
+	if err := b.call(sid, "resume()", &prompt); err != nil {
+		return nil, err
+	}
+	if prompt.Error != "" {
+		return nil, errors.New(prompt.Error)
+	}
+	if prompt.Found {
+		if err := b.Mouse(sid, prompt.X, prompt.Y, "left"); err != nil {
+			return nil, err
+		}
+		result.Resumed = true
+	}
+	return result, nil
 }
 
 func (b *Client) List(o Opts) (*Accounts, error) {
@@ -330,9 +516,24 @@ func (b *Client) List(o Opts) (*Accounts, error) {
 	s := status(browser.ShortID(id), st.Title, st, cfg)
 	if !s.Ready {
 		if s.AuthRequired {
-			return nil, fmt.Errorf("%s", s.Next)
+			opened, openErr := b.Open(o)
+			if openErr != nil {
+				return nil, openErr
+			}
+			if !opened.Ready {
+				return nil, fmt.Errorf("%s", opened.Next)
+			}
+			cfg, sid, id, st, err = b.attach(o)
+			if err != nil {
+				return nil, err
+			}
+			s = status(browser.ShortID(id), st.Title, st, cfg)
+			if !s.Ready {
+				return nil, errors.New("CyberArk authentication completed but the accounts page was not stable")
+			}
+		} else {
+			return nil, fmt.Errorf("the CyberArk tab is not on its accounts page; run `edgeai cyberark open`")
 		}
-		return nil, fmt.Errorf("the CyberArk tab is not on its accounts page; run `edgeai cyberark open`")
 	}
 	var rows []Account
 	resumed := false
@@ -409,45 +610,150 @@ func (b *Client) vmChooser(sid string) (map[string]any, error) {
 
 func (b *Client) selectVM(sid, name string) (string, error) {
 	var selection struct {
-		OK      bool
-		Open    bool
-		Name    string
-		Error   string
-		X       float64
-		Y       float64
-		Confirm *struct {
+		OK              bool
+		Open            bool
+		NeedsOpen       bool
+		AlreadySelected bool
+		Name            string
+		Error           string
+		X               float64
+		Y               float64
+		Confirm         *struct {
 			X float64
 			Y float64
 		}
 		Machines []Machine
 	}
-	if err := b.call(sid, "chooseVM("+browser.JSArg(name)+")", &selection); err != nil {
-		return "", err
-	}
-	if !selection.OK {
-		if selection.Error != "" {
-			names := make([]string, 0, len(selection.Machines))
-			for _, machine := range selection.Machines {
-				names = append(names, machine.Name)
+	deadline := time.Now().Add(12 * time.Second)
+	var selectedName string
+	var clickedConnectAt time.Time
+	for time.Now().Before(deadline) {
+		selection = struct {
+			OK              bool
+			Open            bool
+			NeedsOpen       bool
+			AlreadySelected bool
+			Name            string
+			Error           string
+			X               float64
+			Y               float64
+			Confirm         *struct {
+				X float64
+				Y float64
 			}
-			if len(names) > 0 {
-				return "", fmt.Errorf("%s (available: %s)", selection.Error, strings.Join(names, ", "))
+			Machines []Machine
+		}{}
+		if err := b.call(sid, "chooseVM("+browser.JSArg(name)+")", &selection); err != nil {
+			_ = b.Visible(sid, b.IDOf(sid))
+			b.Tick(sid, 300*time.Millisecond)
+			continue
+		}
+		if selection.NeedsOpen {
+			var opened struct{ OK bool }
+			if err := b.call(sid, "openVM()", &opened); err != nil || !opened.OK {
+				b.Tick(sid, 300*time.Millisecond)
+				continue
 			}
-			return "", errors.New(selection.Error)
+			b.Tick(sid, 500*time.Millisecond)
+			continue
 		}
-		return "", errors.New("the CyberArk VM chooser is no longer open")
-	}
-	if err := b.Mouse(sid, selection.X, selection.Y, "left"); err != nil {
-		return "", err
-	}
-	b.Tick(sid, 500*time.Millisecond)
-	if selection.Confirm != nil {
-		if err := b.Mouse(sid, selection.Confirm.X, selection.Confirm.Y, "left"); err != nil {
-			return "", err
+		if selection.OK && selection.AlreadySelected {
+			selectedName = selection.Name
 		}
-		b.Tick(sid, 750*time.Millisecond)
+		if selection.OK && selectedName == "" {
+			var picked struct {
+				OK   bool
+				Name string
+			}
+			if err := b.call(sid, "pickVM("+browser.JSArg(name)+")", &picked); err != nil || !picked.OK {
+				b.Tick(sid, 300*time.Millisecond)
+				continue
+			}
+			selectedName = picked.Name
+			b.Tick(sid, 500*time.Millisecond)
+			var selected struct {
+				Name    string
+				Matches bool
+			}
+			if err := b.call(sid, "selectedVM("+browser.JSArg(name)+")", &selected); err != nil {
+				return "", err
+			}
+			if !selected.Matches {
+				return "", errors.New("CyberArk selected a VM that did not match the configured VM")
+			}
+			continue
+		}
+		if selectedName != "" {
+			waitClosed := func() bool {
+				clickedConnectAt = time.Now()
+				closeDeadline := clickedConnectAt.Add(30 * time.Second)
+				for time.Now().Before(closeDeadline) {
+					b.Tick(sid, 500*time.Millisecond)
+					var dialog struct{ Open bool }
+					if err := b.call(sid, "vmDialog()", &dialog); err == nil && !dialog.Open {
+						return true
+					}
+				}
+				return false
+			}
+			var activated struct{ OK bool }
+			if err := b.call(sid, "activateConnect()", &activated); err == nil && activated.OK {
+				if waitClosed() {
+					return selectedName, nil
+				}
+			}
+			var confirm struct {
+				OK   bool
+				Open bool
+				X    float64
+				Y    float64
+			}
+			if err := b.call(sid, "confirmVM()", &confirm); err == nil && confirm.OK {
+				if err := b.Mouse(sid, confirm.X, confirm.Y, "left"); err != nil {
+					b.Tick(sid, 300*time.Millisecond)
+					continue
+				}
+				if waitClosed() {
+					return selectedName, nil
+				}
+				var focused struct{ OK bool }
+				if err := b.call(sid, "focusConnect()", &focused); err == nil && focused.OK {
+					if err := b.KeyEvent(sid, "Enter", true, 0); err == nil {
+						_ = b.KeyEvent(sid, "Enter", false, 0)
+						if waitClosed() {
+							return selectedName, nil
+						}
+					}
+				}
+				return "", errors.New("CyberArk's Connect dialog remained open after mouse and Enter activation")
+			}
+		}
+		_ = b.Visible(sid, b.IDOf(sid))
+		b.Tick(sid, 300*time.Millisecond)
 	}
-	return selection.Name, nil
+	if selectedName != "" && !clickedConnectAt.IsZero() {
+		for time.Since(clickedConnectAt) < 10*time.Second {
+			var dialog struct{ Open bool }
+			if err := b.call(sid, "vmDialog()", &dialog); err == nil && !dialog.Open {
+				return selectedName, nil
+			}
+			b.Tick(sid, 250*time.Millisecond)
+		}
+	}
+	if selectedName != "" {
+		return "", errors.New("the VM was selected, but CyberArk's Connect button did not become stable and enabled")
+	}
+	if selection.Error != "" {
+		names := make([]string, 0, len(selection.Machines))
+		for _, machine := range selection.Machines {
+			names = append(names, machine.Name)
+		}
+		if len(names) > 0 {
+			return "", fmt.Errorf("%s (available: %s)", selection.Error, strings.Join(names, ", "))
+		}
+		return "", errors.New(selection.Error)
+	}
+	return "", errors.New("the CyberArk VM chooser was not stable long enough to select a machine")
 }
 
 func chooserMachines(raw map[string]any) []Machine {
@@ -466,7 +772,54 @@ func chooserMachines(raw map[string]any) []Machine {
 	return out
 }
 
+func (b *Client) normalizeAccounts(o Opts) error {
+	cfg, err := LoadConfig()
+	if err != nil {
+		return err
+	}
+	sid, id, err := b.findTab(cfg, o.Tab)
+	if err != nil {
+		if o.Tab != "" {
+			return err
+		}
+		_, err = b.Open(o)
+		return err
+	}
+	if _, err := b.Navigate(id, cfg.Accounts.String()); err != nil {
+		return err
+	}
+	_ = b.Visible(sid, id)
+	deadline := time.Now().Add(8 * time.Second)
+	for {
+		st, stateErr := b.state(sid)
+		if stateErr != nil {
+			return stateErr
+		}
+		s := status(browser.ShortID(id), st.Title, st, cfg)
+		if s.Ready {
+			return nil
+		}
+		if s.AuthRequired {
+			opened, openErr := b.Open(o)
+			if openErr != nil {
+				return openErr
+			}
+			if !opened.Ready {
+				return fmt.Errorf("%s", opened.Next)
+			}
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return errors.New("CyberArk did not reach its accounts page")
+		}
+		b.Tick(sid, 250*time.Millisecond)
+	}
+}
+
 func (b *Client) Connect(o Opts, which, requestedVM string, confirm bool) (*ConnectResult, error) {
+	if err := b.normalizeAccounts(o); err != nil {
+		return nil, err
+	}
 	accounts, err := b.List(o)
 	if err != nil {
 		return nil, err
@@ -508,7 +861,7 @@ func (b *Client) Connect(o Opts, which, requestedVM string, confirm bool) (*Conn
 			return true, e
 		}
 		result.VM = name
-		result.Next = "The configured or requested VM was selected. Accept Edge's download prompt if it is shown."
+		result.Next = "The configured or requested VM was selected and the final Connect button was clicked. Accept Edge's download prompt if it is shown."
 		return true, nil
 	}
 	if handled, err := choose(); err != nil {

@@ -40,6 +40,7 @@ import (
 	"time"
 
 	"edgeai/internal/browser"
+	"edgeai/internal/browser/cyberark"
 	"edgeai/internal/cmds"
 )
 
@@ -344,6 +345,9 @@ type liveProfile struct {
 	spec  Spec
 	local *cmds.Local
 	since time.Time
+
+	keepAliveAt      time.Time
+	keepAliveRunning bool
 }
 
 type master struct {
@@ -450,6 +454,7 @@ loop:
 			} else {
 				misses = 0
 			}
+			m.keepCyberArkSessions()
 			if time.Since(lastTop) >= topUpEvery {
 				lastTop = time.Now()
 				m.topUp()
@@ -806,6 +811,31 @@ func (m *master) saveLive() {
 	m.mu.Unlock()
 	raw, _ := json.MarshalIndent(specs, "", "  ")
 	_ = os.WriteFile(livePath(), raw, 0o600)
+}
+
+func (m *master) keepCyberArkSessions() {
+	now := time.Now()
+	var profiles []*liveProfile
+	m.mu.Lock()
+	for _, lp := range m.live {
+		if lp.keepAliveRunning || now.Sub(lp.keepAliveAt) < 10*time.Second {
+			continue
+		}
+		lp.keepAliveAt, lp.keepAliveRunning = now, true
+		profiles = append(profiles, lp)
+	}
+	m.mu.Unlock()
+	for _, lp := range profiles {
+		go func(lp *liveProfile) {
+			res, _ := lp.local.Run(cmds.Request{Cmd: "cyberark", Args: []string{"keepalive"}})
+			if status, ok := res.(*cyberark.KeepAliveResult); ok && status.Resumed {
+				logf("CyberArk session kept active in profile %q", lp.spec.Name)
+			}
+			m.mu.Lock()
+			lp.keepAliveRunning = false
+			m.mu.Unlock()
+		}(lp)
+	}
 }
 
 // reopenPrevious, on promotion, reconnects the clones and endpoints the dead master had open. It never
