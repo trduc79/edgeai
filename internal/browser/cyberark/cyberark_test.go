@@ -138,24 +138,6 @@ func TestRedactPrivateEmailFromOutput(t *testing.T) {
 	}
 }
 
-func TestPasskeyWindowClassification(t *testing.T) {
-	for _, tc := range []struct {
-		title, class string
-		want         bool
-	}{
-		{"Windows Security", "Credential Dialog Xaml Host", true},
-		{"", "Credential Dialog Xaml Host", true},
-		{"Use your passkey", "Chrome_WidgetWin_1", true},
-		{"Security key", "Xaml_WindowedPopupClass", true},
-		{"Microsoft Edge", "Chrome_WidgetWin_1", false},
-		{"Windows Security", "ApplicationFrameWindow", false},
-	} {
-		if got := isPasskeyWindow(tc.title, tc.class); got != tc.want {
-			t.Errorf("isPasskeyWindow(%q, %q) = %v", tc.title, tc.class, got)
-		}
-	}
-}
-
 func TestChooserMachines(t *testing.T) {
 	machines := chooserMachines(map[string]any{"machines": []any{
 		map[string]any{"index": float64(0), "name": "machine-one"},

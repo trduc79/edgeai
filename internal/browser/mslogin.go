@@ -129,6 +129,7 @@ func (b *Browser) LoginStep(sid, tabID, host string, onLogin bool, l *MSLogin) (
 	// A password or MFA prompt always needs the person: hand back at once.
 	var k struct{ Kind string }
 	if e := b.EvalIn(sid, "("+msLoginLib+").loginKind()", &k); e == nil && (k.Kind == "password" || k.Kind == "verify") {
+		BringPasskeyWindow()
 		return false, msLoginNeedsYou(l.App, tabID, l.Email, k.Kind, l.picks > 0)
 	}
 	if l.since.IsZero() {

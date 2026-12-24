@@ -20,6 +20,24 @@ func TestIsMicrosoftLoginHost(t *testing.T) {
 	}
 }
 
+func TestPasskeyWindowClassification(t *testing.T) {
+	for _, tc := range []struct {
+		title, class string
+		want         bool
+	}{
+		{"Windows Security", "Credential Dialog Xaml Host", true},
+		{"", "Credential Dialog Xaml Host", true},
+		{"Use your passkey", "Chrome_WidgetWin_1", true},
+		{"Security key", "Xaml_WindowedPopupClass", true},
+		{"Microsoft Edge", "Chrome_WidgetWin_1", false},
+		{"Windows Security", "ApplicationFrameWindow", false},
+	} {
+		if got := isPasskeyWindow(tc.title, tc.class); got != tc.want {
+			t.Errorf("isPasskeyWindow(%q, %q) = %v", tc.title, tc.class, got)
+		}
+	}
+}
+
 func TestProfileEmail(t *testing.T) {
 	dir := t.TempDir()
 	ls := `{"profile":{"last_used":"Profile 1","info_cache":{"Default":{"user_name":"me@hotmail.com"},"Profile 1":{"user_name":"  user@example.com "},"Profile 9":{"user_name":""}}}}`

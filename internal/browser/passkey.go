@@ -1,4 +1,4 @@
-package cyberark
+package browser
 
 import "strings"
 

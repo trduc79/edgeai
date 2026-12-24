@@ -1,9 +1,10 @@
 //go:build windows
 
-package cyberark
+package browser
 
 import (
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -11,9 +12,9 @@ var (
 	passkeyUser32                = syscall.NewLazyDLL("user32.dll")
 	passkeyKernel32              = syscall.NewLazyDLL("kernel32.dll")
 	procEnumWindows              = passkeyUser32.NewProc("EnumWindows")
-	procIsWindowVisible          = passkeyUser32.NewProc("IsWindowVisible")
 	procGetWindowTextW           = passkeyUser32.NewProc("GetWindowTextW")
 	procGetClassNameW            = passkeyUser32.NewProc("GetClassNameW")
+	procIsWindow                 = passkeyUser32.NewProc("IsWindow")
 	procGetWindowThreadProcessID = passkeyUser32.NewProc("GetWindowThreadProcessId")
 	procGetCurrentThreadID       = passkeyKernel32.NewProc("GetCurrentThreadId")
 	procAttachThreadInput        = passkeyUser32.NewProc("AttachThreadInput")
@@ -24,12 +25,19 @@ var (
 	procSetForegroundWindow      = passkeyUser32.NewProc("SetForegroundWindow")
 	procGetForegroundWindow      = passkeyUser32.NewProc("GetForegroundWindow")
 	procGetRootOwner             = passkeyUser32.NewProc("GetAncestor")
+	procSetWindowPos             = passkeyUser32.NewProc("SetWindowPos")
 )
 
 const (
-	gaRootOwner = 3
-	swRestore   = 9
-	asfwAny     = ^uintptr(0)
+	gaRootOwner    = 3
+	swRestore      = 9
+	asfwAny        = ^uintptr(0)
+	hwndTopmost    = ^uintptr(0)
+	hwndNotTopmost = ^uintptr(1)
+	swpNoMove      = 0x0002
+	swpNoSize      = 0x0001
+	swpNoActivate  = 0x0010
+	swpShowWindow  = 0x0040
 )
 
 func windowText(hwnd uintptr, text bool) string {
@@ -87,21 +95,41 @@ func activatePasskeyWindow(hwnd uintptr) bool {
 	return passkeyRoot(actual) == root
 }
 
-func bringPasskeyWindow() bool {
+func passkeyWindow() uintptr {
 	var found uintptr
 	callback := syscall.NewCallback(func(hwnd uintptr, _ uintptr) uintptr {
-		visible, _, _ := procIsWindowVisible.Call(hwnd)
-		if visible == 0 {
-			return 1
-		}
-		title := windowText(hwnd, true)
-		class := windowText(hwnd, false)
-		if isPasskeyWindow(title, class) {
+		if isPasskeyWindow(windowText(hwnd, true), windowText(hwnd, false)) {
 			found = passkeyRoot(hwnd)
 			return 0
 		}
 		return 1
 	})
 	procEnumWindows.Call(callback, 0)
-	return found != 0 && activatePasskeyWindow(found)
+	return found
+}
+
+func pinPasskeyWindow(root uintptr) {
+	go func() {
+		defer procSetWindowPos.Call(root, hwndNotTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate)
+		for {
+			valid, _, _ := procIsWindow.Call(root)
+			if valid == 0 {
+				return
+			}
+			procSetWindowPos.Call(root, hwndTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize|swpShowWindow)
+			activatePasskeyWindow(root)
+			time.Sleep(500 * time.Millisecond)
+		}
+	}()
+}
+
+// BringPasskeyWindow finds a Windows passkey dialog and keeps it in front of
+// other windows until the dialog closes.
+func BringPasskeyWindow() bool {
+	root := passkeyWindow()
+	if root == 0 {
+		return false
+	}
+	pinPasskeyWindow(root)
+	return activatePasskeyWindow(root)
 }

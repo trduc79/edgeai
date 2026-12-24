@@ -418,7 +418,7 @@ func (b *Client) Open(o Opts) (*Status, error) {
 					passkeyStarted = true
 				}
 			}
-			if !passkeySeen && bringPasskeyWindow() {
+			if !passkeySeen && browser.BringPasskeyWindow() {
 				passkeySeen = true
 			}
 		}
