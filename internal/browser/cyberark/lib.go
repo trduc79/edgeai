@@ -76,6 +76,43 @@ const cyberarkLib = `(() => {
     const point = pointFor(button);
     return point ? { found: true, ...point } : { found: false, error: 'Continue working button is outside the visible page' };
   }
+  const textOf = e => clean(e.innerText || e.getAttribute('aria-label') || e.value || '');
+  const dialogRoots = () => $all('[role=dialog], [role=alertdialog], [aria-modal=true], .cdk-overlay-pane, .p-dialog')
+    .filter(visible);
+  function chooser() {
+    const actionNames = /^(connect|continue|ok|select|use|cancel|close|next)$/i;
+    const roots = dialogRoots();
+    const root = roots.map(r => ({ r, choices: [...r.querySelectorAll('[role=option],[role=listitem],[role=radio],[role=row],button,[role=button]')]
+      .filter(visible).filter(e => !actionNames.test(textOf(e)) && textOf(e)) }))
+      .find(x => x.choices.length > 1) || roots.map(r => ({ r, choices: [...r.querySelectorAll('[role=option],[role=listitem],[role=radio]')].filter(visible) }))
+      .find(x => x.choices.length);
+    if (!root) return { open: false };
+    const seen = new Set();
+    const machines = root.choices.map(e => ({ element: e, name: textOf(e) }))
+      .filter(x => x.name && x.name !== clean(root.r.getAttribute('aria-label')) && !seen.has(x.name) && seen.add(x.name))
+      .map((x, index) => ({ index, name: x.name }));
+    return { open: machines.length > 0, title: clean(root.r.getAttribute('aria-label') || $('h1,h2,h3,h4', root.r)?.innerText || ''), machines };
+  }
+  function chooseVM(want) {
+    const current = chooser();
+    if (!current.open) return { ok: false, open: false };
+    const norm = value => String(value || '').normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
+    const needle = norm(want);
+    const root = dialogRoots().find(r => {
+      return [...r.querySelectorAll('[role=option],[role=listitem],[role=radio],[role=row],button,[role=button]')]
+        .some(e => norm(textOf(e)) === needle);
+    });
+    if (!root) return { ok: false, open: true, error: 'configured VM was not offered', machines: current.machines };
+    const matches = [...root.querySelectorAll('[role=option],[role=listitem],[role=radio],[role=row],button,[role=button]')]
+      .filter(visible).filter(e => norm(textOf(e)) === needle);
+    if (matches.length !== 1) return { ok: false, open: true, error: 'configured VM matched more than one choice', machines: current.machines };
+    const point = pointFor(matches[0]);
+    if (!point) return { ok: false, open: true, error: 'VM choice is outside the visible page', machines: current.machines };
+    const confirm = [...root.querySelectorAll('button,[role=button]')].filter(visible)
+      .find(e => /^(connect|continue|ok|select|use)$/i.test(textOf(e)) && !matches.includes(e));
+    const confirmPoint = confirm ? pointFor(confirm) : null;
+    return { ok: true, open: true, name: textOf(matches[0]), ...point, confirm: confirmPoint };
+  }
   function prepare(index) {
     $all('[data-edgeai-cyberark-target]').forEach(e => e.removeAttribute('data-edgeai-cyberark-target'));
     const current = rows();
@@ -93,5 +130,5 @@ const cyberarkLib = `(() => {
     }
     return { ok: true, account: hit.account, cells: hit.cells, ...point };
   }
-  return { state, rows, resume, prepare };
+  return { state, rows, resume, chooser, chooseVM, prepare };
 })()`

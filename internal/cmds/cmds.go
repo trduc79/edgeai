@@ -67,6 +67,7 @@ type Request struct {
 	Email  string `json:"loginEmail,omitempty"` // powerbi: account to pick on the Microsoft account picker
 	Index  string `json:"index,omitempty"`      // powerbi drill down: the data point by index (never read as text)
 	Text   string `json:"text,omitempty"`       // powerbi drill down: the data point by words (never read as an index)
+	VM     string `json:"vm,omitempty"`         // cyberark: exact machine choice, case-insensitive
 
 	// who is asking (set by the MCP server and the session; "" for the CLI). An owner's tabs are leased to it
 	// so nobody else drives them; Lease makes the request hold every tab it uses until it ends (a background job).
@@ -297,7 +298,7 @@ func runCyberArk(b *browser.Browser, r Request) (any, error) {
 	case "accounts":
 		return client.List(opts)
 	case "connect":
-		return client.Connect(opts, strings.Join(r.Args[1:], " "), r.Yes)
+		return client.Connect(opts, strings.Join(r.Args[1:], " "), r.VM, r.Yes)
 	default:
 		return nil, fmt.Errorf("cyberark: unknown subcommand %q (open, accounts, connect)", sub)
 	}
