@@ -15,6 +15,7 @@ import (
 	"edgeai/internal/browser"
 	"edgeai/internal/cdp"
 	"edgeai/internal/cmds"
+	"edgeai/internal/envfile"
 	"edgeai/internal/hub"
 	"edgeai/internal/mcp"
 	"edgeai/internal/nativemsg"
@@ -157,6 +158,12 @@ Outlook mail on the web (outlook.cloud.microsoft/mail; never sends or deletes; "
                               move one message to a folder of this or another mailbox (names from
                               "mail folders"). Without --yes it only previews: nothing is moved
 
+CyberArk web automation (configured with EDGEAI_CYBERARK_URL):
+  cyberark open               open the configured accounts page and follow its SAML sign-in redirect
+  cyberark accounts           list account rows with a Connect action
+  cyberark connect <account>  preview connecting to the account identified by index or text
+                              --yes actually requests the RDP download (no password is read)
+
 Power BI on the web (app.powerbi.com; reads, and changes slicers: view state only, never saved; no exports):
   powerbi [status]            which Power BI tab is used, signed in, report and page open
   powerbi bookmarks [query]   your bookmarked Power BI pages (index, title, kind, folder)
@@ -285,6 +292,10 @@ How Edge must be running (pick one):
 `
 
 func main() {
+	if _, err := envfile.LoadNearest(); err != nil {
+		fmt.Fprintln(os.Stderr, "edgeai: load .env:", err)
+		os.Exit(1)
+	}
 	// When Edge launches us as a native-messaging host it passes the calling
 	// extension's origin (chrome-extension://ID/) as an argument; `nativehost`
 	// also forces this mode for manual testing. Enter the stdio loop and exit.

@@ -56,9 +56,17 @@ func TestProtocol(t *testing.T) {
 		t.Errorf("protocol version not echoed: %v", v)
 	}
 	tools := r[1]["result"].(map[string]any)["tools"].([]any)
+	names := map[string]bool{}
 	for _, tl := range tools {
-		if tl.(map[string]any)["name"] == "edge_evaluate" {
+		name, _ := tl.(map[string]any)["name"].(string)
+		names[name] = true
+		if name == "edge_evaluate" {
 			t.Error("edge_evaluate must be off by default")
+		}
+	}
+	for _, name := range []string{"cyberark_open", "cyberark_accounts", "cyberark_connect"} {
+		if !names[name] {
+			t.Errorf("MCP tool %s is missing", name)
 		}
 	}
 	if len(tools) < 10 {

@@ -223,13 +223,13 @@ func tools(run cmds.Runner, allowEval bool) []tool {
 			"Channels show posts with their replies; a post with collapsed replies names the thread id to read in full. " +
 			"Loads older history by scrolling up as needed. Omit chat to read the one open now.",
 			schema(map[string]any{"chat": desc(pStr, "Chat or channel: index or id from teams_chats (ids are stable), or a name (exact title first, then substring)"),
-				"limit":   desc(pNum, "Newest N messages (default 50; 500 with since)"),
-				"since":   desc(pStr, "Load back to this date: 2025-01-31, 2025-01-31T09:00, or an age like 7d, 12h, 2w"),
-				"pages":   desc(pNum, "Extra 'scroll up' loads of older history"),
-				"json":    desc(pBool, "Structured JSON instead of a transcript"),
-				"thread":  desc(pStr, "Channel post id: read that post's whole thread (all replies)"),
+				"limit":              desc(pNum, "Newest N messages (default 50; 500 with since)"),
+				"since":              desc(pStr, "Load back to this date: 2025-01-31, 2025-01-31T09:00, or an age like 7d, 12h, 2w"),
+				"pages":              desc(pNum, "Extra 'scroll up' loads of older history"),
+				"json":               desc(pBool, "Structured JSON instead of a transcript"),
+				"thread":             desc(pStr, "Channel post id: read that post's whole thread (all replies)"),
 				"preserveReadStatus": desc(pBool, "true: if the chat was unread, mark it unread again after reading it"),
-				"account": pAccount, "tab": pTab}),
+				"account":            pAccount, "tab": pTab}),
 			teams("read", func(a args, r *cmds.Request) {
 				r.Preserve = a.boolean("preserveReadStatus")
 				withArg("chat")(a, r)
@@ -245,7 +245,7 @@ func tools(run cmds.Runner, allowEval bool) []tool {
 			schema(map[string]any{"text": pStr, "chats": desc(pNum, "How many recent chats to scan (default 10)"),
 				"since": desc(pStr, "Only messages since: 2025-01-31 or 7d"), "limit": desc(pNum, "Messages to load per chat (default 150)"),
 				"preserveReadStatus": desc(pBool, "true: chats that were unread are marked unread again after scanning them"),
-				"account": pAccount, "tab": pTab}, "text"),
+				"account":            pAccount, "tab": pTab}, "text"),
 			teams("find", func(a args, r *cmds.Request) {
 				withArg("text")(a, r)
 				r.Chats, r.Preserve = int(a.num("chats", 0)), a.boolean("preserveReadStatus")
@@ -268,11 +268,11 @@ func tools(run cmds.Runner, allowEval bool) []tool {
 		tool{"slack_read", "Slack (web, read-only): open a channel or DM and return its messages as a transcript (time, author, text, attachments, files, reactions). " +
 			"A message with replies shows its thread id; pass it as thread to read the whole thread. Loads older history by scrolling up. Omit channel to read the one open now.",
 			schema(map[string]any{"channel": desc(pStr, "Channel or DM: name or id (C..., D...) from slack_channels"),
-				"limit":  desc(pNum, "Newest N messages (default 50; 500 with since)"),
-				"since":  desc(pStr, "Load back to this date: 2025-01-31, 2025-01-31T09:00, or an age like 7d, 12h, 2w"),
-				"pages":  desc(pNum, "Extra 'scroll up' loads of older history"),
-				"json":   desc(pBool, "Structured JSON instead of a transcript"),
-				"thread": desc(pStr, "Thread id (the message ts): read that thread (root and replies)"),
+				"limit":              desc(pNum, "Newest N messages (default 50; 500 with since)"),
+				"since":              desc(pStr, "Load back to this date: 2025-01-31, 2025-01-31T09:00, or an age like 7d, 12h, 2w"),
+				"pages":              desc(pNum, "Extra 'scroll up' loads of older history"),
+				"json":               desc(pBool, "Structured JSON instead of a transcript"),
+				"thread":             desc(pStr, "Thread id (the message ts): read that thread (root and replies)"),
 				"preserveReadStatus": desc(pBool, "Opening a conversation marks it read in Slack. true: if it was unread, mark it unread again afterwards (from its first unread message)"), "tab": pTab}),
 			slackCmd("read", func(a args, r *cmds.Request) {
 				withArg("channel")(a, r)
@@ -319,7 +319,7 @@ func tools(run cmds.Runner, allowEval bool) []tool {
 			"Opening an UNREAD message can mark it as read in Outlook (the user's own setting decides), so prefer mail_list previews when they are enough. Omit message to read the open one.",
 			schema(map[string]any{"message": desc(pStr, "Index or id from mail_list, or words from the sender or subject"), "folder": pFolder, "json": desc(pBool, "Structured JSON instead of a transcript"),
 				"preserveReadStatus": desc(pBool, "true: if the message was unread, mark it unread again after reading it"),
-				"account": pMailAccount, "tab": pTab}),
+				"account":            pMailAccount, "tab": pTab}),
 			mail("read", func(a args, r *cmds.Request) {
 				r.Preserve = a.boolean("preserveReadStatus")
 				if v := a.str("message"); v != "" {
@@ -402,6 +402,33 @@ func tools(run cmds.Runner, allowEval bool) []tool {
 				"newTab": desc(pBool, "Open in a new tab instead of the target tab"), "profile": pProfile, "tab": pTab}, "bookmark"),
 			do(func(a args) cmds.Request {
 				return cmds.Request{Cmd: "bookmarks", Args: []string{"open", a.str("bookmark")}, NewTab: a.boolean("newTab"), Profile: a.str("profile")}
+			})},
+	)
+	cyberarkCmd := func(sub string, build func(a args, r *cmds.Request)) func(a args) (any, error) {
+		return do(func(a args) cmds.Request {
+			r := cmds.Request{Cmd: "cyberark", Args: []string{sub}, Tab: a.str("tab")}
+			build(a, &r)
+			return r
+		})
+	}
+	ts = append(ts,
+		tool{"cyberark_open", "CyberArk: open the accounts page configured in EDGEAI_CYBERARK_URL and follow its SAML entry point. " +
+			"It never handles the user's password or MFA; if Microsoft sign-in is shown, the user must complete it in Edge.",
+			schema(map[string]any{"tab": pTab}),
+			cyberarkCmd("open", func(a args, r *cmds.Request) {})},
+		tool{"cyberark_accounts", "CyberArk: list configured account aliases whose Connect action is available. " +
+			"Real usernames are resolved only from GOUI_CYBERARK_<ALIAS>_USERNAME in the local process and are never returned. " +
+			"Run cyberark_open first and finish any sign-in shown in Edge.",
+			schema(map[string]any{"tab": pTab}),
+			cyberarkCmd("accounts", func(a args, r *cmds.Request) {})},
+		tool{"cyberark_connect", "CyberArk: connect one account and request its RDP download. " +
+			"Call first WITHOUT confirm to preview the exact row and ask the user; only call again with confirm=true after they agree. " +
+			"The tool clicks the application's Connect action but never reads a password.",
+			schema(map[string]any{"account": desc(pStr, "The configured key from cyberark_accounts; never the real CyberArk username"),
+				"confirm": desc(pBool, "true = click Connect and request the RDP download. Omit or false = preview only"), "tab": pTab}, "account"),
+			cyberarkCmd("connect", func(a args, r *cmds.Request) {
+				r.Args = append(r.Args, a.str("account"))
+				r.Yes = a.boolean("confirm")
 			})},
 	)
 	pbi := func(sub string, build func(a args, r *cmds.Request)) func(a args) (any, error) {
@@ -655,7 +682,8 @@ func Serve(run cmds.Runner, in io.Reader, out io.Writer, allowEval bool) error {
 					"To find or open a saved site use edge_bookmarks / edge_open_bookmark. " +
 					"For bookmarked Power BI reports use powerbi_bookmarks, powerbi_open, powerbi_pages, powerbi_slicers and powerbi_read to read; powerbi_slicer changes one slicer (filter, dropdown, date range) and powerbi_drill drills a chart or matrix up and down; both change only the view, never the saved report." +
 					"For Outlook mail (outlook.cloud.microsoft/mail) use mail_folders, mail_list, mail_search and mail_read; they never send or change mail. mail_move moves a message: preview first, and move only after the user agrees. " +
-					"For Microsoft Teams use the teams_* tools (chats, read, search, find): they parse chats and messages directly.",
+					"For Microsoft Teams use the teams_* tools (chats, read, search, find): they parse chats and messages directly. " +
+					"For CyberArk configured in GOUI_CYBERARK_URL (standalone: EDGEAI_CYBERARK_URL), use cyberark_open, cyberark_accounts, then cyberark_connect with a configured alias key. Real usernames remain in the local environment; cyberark_connect must be previewed first and confirmed by the user.",
 			}, nil)
 		case "ping":
 			send(m.ID, map[string]any{}, nil)

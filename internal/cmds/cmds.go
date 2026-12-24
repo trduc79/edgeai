@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"edgeai/internal/browser"
+	"edgeai/internal/browser/cyberark"
 	"edgeai/internal/browser/outlook"
 	"edgeai/internal/browser/powerbi"
 	"edgeai/internal/browser/slack"
@@ -276,6 +277,8 @@ func Run(b *browser.Browser, r Request) (any, error) {
 		return runMail(b, r)
 	case "powerbi":
 		return runPowerBI(b, r)
+	case "cyberark":
+		return runCyberArk(b, r)
 	case "bookmarks":
 		if arg(r, 0) == "open" {
 			return b.BookmarkOpen(r.Profile, strings.Join(r.Args[1:], " "), r.Tab, r.NewTab)
@@ -283,6 +286,21 @@ func Run(b *browser.Browser, r Request) (any, error) {
 		return b.Bookmarks(r.Profile, strings.Join(r.Args, " "), r.Limit)
 	}
 	return nil, fmt.Errorf("unknown command %q", r.Cmd)
+}
+
+func runCyberArk(b *browser.Browser, r Request) (any, error) {
+	client := cyberark.New(b)
+	opts := cyberark.Opts{Tab: r.Tab}
+	switch sub := arg(r, 0); sub {
+	case "", "open":
+		return client.Open(opts)
+	case "accounts":
+		return client.List(opts)
+	case "connect":
+		return client.Connect(opts, strings.Join(r.Args[1:], " "), r.Yes)
+	default:
+		return nil, fmt.Errorf("cyberark: unknown subcommand %q (open, accounts, connect)", sub)
+	}
 }
 
 // runTeams handles `teams <sub> [args]` (Microsoft Teams web helpers).
