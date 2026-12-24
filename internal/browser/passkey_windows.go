@@ -118,7 +118,7 @@ func pinPasskeyWindow(root uintptr) {
 			}
 			procSetWindowPos.Call(root, hwndTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize|swpShowWindow)
 			activatePasskeyWindow(root)
-			time.Sleep(500 * time.Millisecond)
+			time.Sleep(5 * time.Second)
 		}
 	}()
 }
