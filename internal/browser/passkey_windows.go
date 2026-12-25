@@ -3,8 +3,8 @@
 package browser
 
 import (
+	"strings"
 	"syscall"
-	"time"
 	"unsafe"
 )
 
@@ -12,9 +12,9 @@ var (
 	passkeyUser32                = syscall.NewLazyDLL("user32.dll")
 	passkeyKernel32              = syscall.NewLazyDLL("kernel32.dll")
 	procEnumWindows              = passkeyUser32.NewProc("EnumWindows")
+	procEnumChildWindows         = passkeyUser32.NewProc("EnumChildWindows")
 	procGetWindowTextW           = passkeyUser32.NewProc("GetWindowTextW")
 	procGetClassNameW            = passkeyUser32.NewProc("GetClassNameW")
-	procIsWindow                 = passkeyUser32.NewProc("IsWindow")
 	procGetWindowThreadProcessID = passkeyUser32.NewProc("GetWindowThreadProcessId")
 	procGetCurrentThreadID       = passkeyKernel32.NewProc("GetCurrentThreadId")
 	procAttachThreadInput        = passkeyUser32.NewProc("AttachThreadInput")
@@ -24,20 +24,14 @@ var (
 	procBringWindowToTop         = passkeyUser32.NewProc("BringWindowToTop")
 	procSetForegroundWindow      = passkeyUser32.NewProc("SetForegroundWindow")
 	procGetForegroundWindow      = passkeyUser32.NewProc("GetForegroundWindow")
-	procGetRootOwner             = passkeyUser32.NewProc("GetAncestor")
-	procSetWindowPos             = passkeyUser32.NewProc("SetWindowPos")
+	procSetFocus                 = passkeyUser32.NewProc("SetFocus")
+	procIsWindowVisible          = passkeyUser32.NewProc("IsWindowVisible")
+	procIsWindowEnabled          = passkeyUser32.NewProc("IsWindowEnabled")
 )
 
 const (
-	gaRootOwner    = 3
-	swRestore      = 9
-	asfwAny        = ^uintptr(0)
-	hwndTopmost    = ^uintptr(0)
-	hwndNotTopmost = ^uintptr(1)
-	swpNoMove      = 0x0002
-	swpNoSize      = 0x0001
-	swpNoActivate  = 0x0010
-	swpShowWindow  = 0x0040
+	swRestore = 9
+	asfwAny   = ^uintptr(0)
 )
 
 func windowText(hwnd uintptr, text bool) string {
@@ -53,24 +47,15 @@ func windowText(hwnd uintptr, text bool) string {
 	return syscall.UTF16ToString(buf[:n])
 }
 
-func passkeyRoot(hwnd uintptr) uintptr {
-	root, _, _ := procGetRootOwner.Call(hwnd, gaRootOwner)
-	if root == 0 {
-		return hwnd
-	}
-	return root
-}
-
 func activatePasskeyWindow(hwnd uintptr) bool {
-	root := passkeyRoot(hwnd)
-	iconic, _, _ := procIsIconic.Call(root)
+	iconic, _, _ := procIsIconic.Call(hwnd)
 	if iconic != 0 {
-		procShowWindow.Call(root, swRestore)
+		procShowWindow.Call(hwnd, swRestore)
 	}
 	currentThread, _, _ := procGetCurrentThreadID.Call()
 	foreground, _, _ := procGetForegroundWindow.Call()
 	foregroundThread, _, _ := procGetWindowThreadProcessID.Call(foreground, 0)
-	targetThread, _, _ := procGetWindowThreadProcessID.Call(root, 0)
+	targetThread, _, _ := procGetWindowThreadProcessID.Call(hwnd, 0)
 	attachedForeground, attachedTarget := false, false
 	if foregroundThread != 0 && foregroundThread != currentThread {
 		ok, _, _ := procAttachThreadInput.Call(currentThread, foregroundThread, 1)
@@ -89,17 +74,17 @@ func activatePasskeyWindow(hwnd uintptr) bool {
 		}
 	}()
 	procAllowSetForegroundWindow.Call(asfwAny)
-	procBringWindowToTop.Call(root)
-	procSetForegroundWindow.Call(root)
+	procBringWindowToTop.Call(hwnd)
+	procSetForegroundWindow.Call(hwnd)
 	actual, _, _ := procGetForegroundWindow.Call()
-	return passkeyRoot(actual) == root
+	return actual == hwnd
 }
 
 func passkeyWindow() uintptr {
 	var found uintptr
 	callback := syscall.NewCallback(func(hwnd uintptr, _ uintptr) uintptr {
 		if isPasskeyWindow(windowText(hwnd, true), windowText(hwnd, false)) {
-			found = passkeyRoot(hwnd)
+			found = hwnd
 			return 0
 		}
 		return 1
@@ -108,28 +93,39 @@ func passkeyWindow() uintptr {
 	return found
 }
 
-func pinPasskeyWindow(root uintptr) {
-	go func() {
-		defer procSetWindowPos.Call(root, hwndNotTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate)
-		for {
-			valid, _, _ := procIsWindow.Call(root)
-			if valid == 0 {
-				return
-			}
-			procSetWindowPos.Call(root, hwndTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize|swpShowWindow)
-			activatePasskeyWindow(root)
-			time.Sleep(5 * time.Second)
+func passkeyInput(hwnd uintptr) uintptr {
+	var found uintptr
+	callback := syscall.NewCallback(func(child, _ uintptr) uintptr {
+		visible, _, _ := procIsWindowVisible.Call(child)
+		enabled, _, _ := procIsWindowEnabled.Call(child)
+		if visible == 0 || enabled == 0 {
+			return 1
 		}
-	}()
+		class := strings.ToLower(windowText(child, false))
+		if class == "edit" || strings.Contains(class, "richedit") {
+			found = child
+			return 0
+		}
+		return 1
+	})
+	procEnumChildWindows.Call(hwnd, callback, 0)
+	return found
 }
 
-// BringPasskeyWindow finds a Windows passkey dialog and keeps it in front of
-// other windows until the dialog closes.
+// BringPasskeyWindow finds a Windows passkey dialog and brings that exact
+// dialog forward once, then focuses its editable field when one is exposed.
+// It never pins or repeatedly activates its owner and never reads or types text.
 func BringPasskeyWindow() bool {
 	root := passkeyWindow()
 	if root == 0 {
 		return false
 	}
-	pinPasskeyWindow(root)
-	return activatePasskeyWindow(root)
+	if !activatePasskeyWindow(root) {
+		return false
+	}
+	input := passkeyInput(root)
+	if input != 0 {
+		_, _, _ = procSetFocus.Call(input)
+	}
+	return true
 }

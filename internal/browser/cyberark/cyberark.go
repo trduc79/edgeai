@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"edgeai/internal/browser"
+	"edgeai/internal/browser/downloads"
 )
 
 const (
@@ -104,6 +105,13 @@ type KeepAliveResult struct {
 	Resumed  bool   `json:"resumed,omitempty"`
 	Ready    bool   `json:"ready"`
 	AuthWait bool   `json:"authWait,omitempty"`
+}
+
+type RunResult struct {
+	Connect  *ConnectResult    `json:"connect"`
+	Download *downloads.Result `json:"download,omitempty"`
+	Fallback string            `json:"fallback,omitempty"`
+	Next     string            `json:"next,omitempty"`
 }
 
 type Machine struct {
@@ -356,6 +364,13 @@ func (b *Client) advanceLogin(sid, email string, submitAllowed bool) (string, er
 }
 
 func (b *Client) Open(o Opts) (*Status, error) {
+	return b.OpenUntil(o, 90*time.Second)
+}
+
+// OpenUntil follows the SAML entry point and waits for manual authentication
+// until timeout. It may bring a Windows passkey prompt forward, but never enters
+// credentials or answers it.
+func (b *Client) OpenUntil(o Opts, timeout time.Duration) (*Status, error) {
 	cfg, err := LoadConfig()
 	if err != nil {
 		return nil, err
@@ -379,17 +394,16 @@ func (b *Client) Open(o Opts) (*Status, error) {
 			return nil, err
 		}
 	}
-	_ = b.Visible(sid, id)
+	b.SetPump(sid, true)
 	var st PageState
 	email := b.configuredEmail()
-	deadline := time.Now().Add(10 * time.Second)
-	if email != "" {
-		deadline = time.Now().Add(90 * time.Second)
+	if timeout <= 0 {
+		timeout = 90 * time.Second
 	}
+	deadline := time.Now().Add(timeout)
 	submitted := false
 	passkeyStarted := false
 	passkeySeen := false
-	var readySince time.Time
 	for {
 		st, err = b.state(sid)
 		if err != nil {
@@ -397,13 +411,7 @@ func (b *Client) Open(o Opts) (*Status, error) {
 		}
 		s := status(browser.ShortID(id), st.Title, st, cfg)
 		if s.Ready {
-			if readySince.IsZero() {
-				readySince = time.Now()
-			} else if time.Since(readySince) >= 30*time.Second {
-				break
-			}
-		} else {
-			readySince = time.Time{}
+			break
 		}
 		if browser.IsMicrosoftLoginHost(st.Hostname) && email != "" {
 			if !submitted || !passkeyStarted {
@@ -433,7 +441,7 @@ func (b *Client) Open(o Opts) (*Status, error) {
 		if time.Now().After(deadline) {
 			break
 		}
-		b.Tick(sid, 500*time.Millisecond)
+		b.Tick(sid, 200*time.Millisecond)
 	}
 	short := browser.ShortID(id)
 	result := status(short, st.Title, st, cfg)
@@ -449,6 +457,61 @@ func (b *Client) Open(o Opts) (*Status, error) {
 	return &result, nil
 }
 
+// Run performs the stealth end-to-end CyberArk flow: edgeai/CDP handles
+// authentication state, account selection, the VM and final Connect; the
+// hidden edge://downloads tab handles Keep. When the internal Downloads page
+// is unavailable, Fallback names goui as the native recovery path.
+func (b *Client) Run(o Opts, which, requestedVM string, authTimeout, downloadTimeout time.Duration, confirm bool, downloadMatch downloads.Match) (*RunResult, error) {
+	if !confirm {
+		preview, err := b.Connect(o, which, requestedVM, false)
+		if err != nil {
+			return nil, err
+		}
+		return &RunResult{
+			Connect: preview,
+			Next:    "Call again with --yes/confirm=true to run the full CyberArk and hidden Downloads flow",
+		}, nil
+	}
+	before, err := downloads.SnapshotBaseline(b.Browser)
+	if err != nil {
+		return &RunResult{
+			Fallback: "goui",
+			Next:     "edgeai could not access edge://downloads; use goui_edge_keep_download after the RDP request",
+		}, nil
+	}
+	status, err := b.OpenUntil(o, authTimeout)
+	if err != nil {
+		return nil, err
+	}
+	if !status.Ready {
+		return &RunResult{Next: status.Next}, fmt.Errorf("CyberArk authentication was not completed in %s", authTimeout)
+	}
+	connected, err := b.Connect(o, which, requestedVM, true)
+	if err != nil {
+		return nil, err
+	}
+	match := downloadMatch
+	if len(match.Extensions) == 0 && len(match.Patterns) == 0 {
+		match, err = downloads.MatchFromEnv()
+		if err != nil {
+			return nil, err
+		}
+	}
+	approved, err := downloads.KeepNew(b.Browser, before, match, downloadTimeout)
+	if err != nil {
+		return &RunResult{
+			Connect:  connected,
+			Fallback: "goui",
+			Next:     "edgeai requested the RDP but could not complete Keep on edge://downloads: " + err.Error(),
+		}, nil
+	}
+	return &RunResult{
+		Connect:  connected,
+		Download: &approved,
+		Next:     "CyberArk RDP downloaded and verified; edgeai clicked Keep in the hidden Downloads tab",
+	}, nil
+}
+
 func (b *Client) attach(o Opts) (Config, string, string, PageState, error) {
 	cfg, err := LoadConfig()
 	if err != nil {
@@ -458,7 +521,7 @@ func (b *Client) attach(o Opts) (Config, string, string, PageState, error) {
 	if err != nil {
 		return cfg, "", "", PageState{}, err
 	}
-	_ = b.Visible(sid, id)
+	b.SetPump(sid, true)
 	st, err := b.state(sid)
 	return cfg, sid, id, st, err
 }
@@ -644,7 +707,7 @@ func (b *Client) selectVM(sid, name string) (string, error) {
 			Machines []Machine
 		}{}
 		if err := b.call(sid, "chooseVM("+browser.JSArg(name)+")", &selection); err != nil {
-			_ = b.Visible(sid, b.IDOf(sid))
+			b.SetPump(sid, true)
 			b.Tick(sid, 300*time.Millisecond)
 			continue
 		}
@@ -728,7 +791,7 @@ func (b *Client) selectVM(sid, name string) (string, error) {
 				return "", errors.New("CyberArk's Connect dialog remained open after mouse and Enter activation")
 			}
 		}
-		_ = b.Visible(sid, b.IDOf(sid))
+		b.SetPump(sid, true)
 		b.Tick(sid, 300*time.Millisecond)
 	}
 	if selectedName != "" && !clickedConnectAt.IsZero() {
@@ -788,7 +851,7 @@ func (b *Client) normalizeAccounts(o Opts) error {
 	if _, err := b.Navigate(id, cfg.Accounts.String()); err != nil {
 		return err
 	}
-	_ = b.Visible(sid, id)
+	b.SetPump(sid, true)
 	deadline := time.Now().Add(8 * time.Second)
 	for {
 		st, stateErr := b.state(sid)

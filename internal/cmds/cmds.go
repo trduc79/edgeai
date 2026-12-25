@@ -13,6 +13,7 @@ import (
 
 	"edgeai/internal/browser"
 	"edgeai/internal/browser/cyberark"
+	"edgeai/internal/browser/downloads"
 	"edgeai/internal/browser/outlook"
 	"edgeai/internal/browser/powerbi"
 	"edgeai/internal/browser/slack"
@@ -63,11 +64,15 @@ type Request struct {
 	Yes       bool   `json:"yes,omitempty"`       // mail move: really move; without it only a preview
 
 	// powerbi
-	Report string `json:"report,omitempty"`     // powerbi read: open this report of the app first (index or name)
-	Email  string `json:"loginEmail,omitempty"` // powerbi: account to pick on the Microsoft account picker
-	Index  string `json:"index,omitempty"`      // powerbi drill down: the data point by index (never read as text)
-	Text   string `json:"text,omitempty"`       // powerbi drill down: the data point by words (never read as an index)
-	VM     string `json:"vm,omitempty"`         // cyberark: exact machine choice, case-insensitive
+	Report             string        `json:"report,omitempty"`     // powerbi read: open this report of the app first (index or name)
+	Email              string        `json:"loginEmail,omitempty"` // powerbi: account to pick on the Microsoft account picker
+	Index              string        `json:"index,omitempty"`      // powerbi drill down: the data point by index (never read as text)
+	Text               string        `json:"text,omitempty"`       // powerbi drill down: the data point by words (never read as an index)
+	VM                 string        `json:"vm,omitempty"`         // cyberark: exact machine choice, case-insensitive
+	AuthTimeout        time.Duration `json:"authTimeout,omitempty"`
+	DownloadTimeout    time.Duration `json:"downloadTimeout,omitempty"`
+	DownloadExtensions []string      `json:"downloadExtensions,omitempty"`
+	DownloadPatterns   []string      `json:"downloadPatterns,omitempty"`
 
 	// who is asking (set by the MCP server and the session; "" for the CLI). An owner's tabs are leased to it
 	// so nobody else drives them; Lease makes the request hold every tab it uses until it ends (a background job).
@@ -280,6 +285,22 @@ func Run(b *browser.Browser, r Request) (any, error) {
 		return runPowerBI(b, r)
 	case "cyberark":
 		return runCyberArk(b, r)
+	case "downloads":
+		if arg(r, 0) == "keep" {
+			match := downloads.Match{Extensions: r.DownloadExtensions, Patterns: r.DownloadPatterns}
+			if len(match.Extensions) == 0 && len(match.Patterns) == 0 {
+				var err error
+				match, err = downloads.MatchFromEnv()
+				if err != nil {
+					return nil, err
+				}
+			}
+			if !r.Yes {
+				return map[string]any{"action": "needs_confirmation", "file": strings.Join(r.Args[1:], " ")}, nil
+			}
+			return downloads.Keep(b, strings.Join(r.Args[1:], " "), match)
+		}
+		return downloads.List(b)
 	case "bookmarks":
 		if arg(r, 0) == "open" {
 			return b.BookmarkOpen(r.Profile, strings.Join(r.Args[1:], " "), r.Tab, r.NewTab)
@@ -301,6 +322,9 @@ func runCyberArk(b *browser.Browser, r Request) (any, error) {
 		return client.KeepAlive(opts)
 	case "connect":
 		return client.Connect(opts, strings.Join(r.Args[1:], " "), r.VM, r.Yes)
+	case "run":
+		return client.Run(opts, strings.Join(r.Args[1:], " "), r.VM, r.AuthTimeout, r.DownloadTimeout, r.Yes,
+			downloads.Match{Extensions: r.DownloadExtensions, Patterns: r.DownloadPatterns})
 	default:
 		return nil, fmt.Errorf("cyberark: unknown subcommand %q (open, accounts, connect, keepalive)", sub)
 	}
