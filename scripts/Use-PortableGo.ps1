@@ -51,8 +51,14 @@ function Get-GoVersion([string]$Root) {
 $shared  = $Version -eq 'latest'
 $goHome  = if ($shared) { Join-Path $HOME '.go' } else { $ToolsDir }
 $goRoot  = Join-Path $goHome 'go'
-$current = Get-GoVersion $goRoot
-$need    = -not $current -or (-not $shared -and $Version -ne $current)
+$installed = Test-Path -LiteralPath (Join-Path $goRoot 'bin\go.exe')
+$current   = Get-GoVersion $goRoot
+if ($installed -and -not $current) {
+  Write-Warning "Go in $goRoot is installed but did not report its version; using it as is."
+}
+# Download only when no toolchain is there, or when a specific -Version differs from the one
+# installed here. A failed version probe alone never triggers a download.
+$need = -not $installed -or (-not $shared -and $current -and $Version -ne $current)
 
 if ($need) {
   Write-Host 'Fetching Go release index from go.dev ...'
