@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"edgeai/internal/browser"
 	"edgeai/internal/cdp"
@@ -83,14 +84,29 @@ func TestShouldStartSAMLReusesAuthAndReadyTabs(t *testing.T) {
 
 func TestPickAccount(t *testing.T) {
 	rows := []Account{
-		{Index: 0, Alias: "prod", Account: "Production | prod"},
-		{Index: 1, Alias: "test", Account: "Test | test"},
+		{Index: 0, Alias: "prod", Action: "connect", Account: "Production | prod"},
+		{Index: 1, Alias: "test", Action: "request", Account: "Test | test"},
 	}
 	if got, err := pickAccount(rows, "prod"); err != nil || got.Index != 0 {
 		t.Fatalf("alias: got %+v, %v", got, err)
 	}
 	if _, err := pickAccount(rows, "Production"); err == nil {
 		t.Fatal("real row text was accepted instead of an alias")
+	}
+}
+
+func TestLoadAliasesPreservesCyberArkAction(t *testing.T) {
+	aliases, err := loadAliases([]string{"GOUI_CYBERARK_PROD_USERNAME=real_user"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := aliasRows([]Account{{
+		Index:  0,
+		Action: "request",
+		Cells:  []string{"real_user", "server.example"},
+	}}, aliases)
+	if len(rows) != 1 || rows[0].Alias != "prod" || rows[0].Action != "request" {
+		t.Fatalf("rows = %+v", rows)
 	}
 }
 
@@ -191,6 +207,25 @@ func TestChooserMachines(t *testing.T) {
 	}})
 	if len(machines) != 2 || machines[1].Index != 1 || machines[1].Name != "machine-two" {
 		t.Fatalf("chooserMachines = %+v", machines)
+	}
+}
+
+func TestRequestWindowUsesNextHalfHourAndTwoDays(t *testing.T) {
+	now := time.Date(2026, 12, 25, 15, 31, 0, 0, time.FixedZone("UTC+8", 8*60*60))
+	from, to := requestWindow(now)
+	if got := from.Format("2006-01-02 15:04"); got != "2026-12-25 16:00" {
+		t.Fatalf("from = %s", got)
+	}
+	if got := to.Format("2006-01-02 15:04"); got != "2026-12-27 16:00" {
+		t.Fatalf("to = %s", got)
+	}
+}
+
+func TestRequestWindowKeepsExactHalfHour(t *testing.T) {
+	now := time.Date(2026, 12, 25, 15, 30, 0, 0, time.UTC)
+	from, to := requestWindow(now)
+	if !from.Equal(now) || !to.Equal(now.AddDate(0, 0, 2)) {
+		t.Fatalf("window = %s .. %s", from, to)
 	}
 }
 

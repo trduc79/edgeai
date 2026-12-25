@@ -44,6 +44,36 @@ func TestSavedChecksExactNonzeroFile(t *testing.T) {
 	}
 }
 
+func TestDisplayPathUsesHomeTilde(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, "Downloads", "session.rdp")
+	if got := displayPath(path); got != filepath.Join("~", "Downloads", "session.rdp") {
+		t.Fatalf("displayPath = %q", got)
+	}
+}
+
+func TestSavedPathRequiresNonzeroFile(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("GOUI_EDGE_DOWNLOAD_DIR", dir)
+	name := "session.rdp"
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := savedPath(name); got != "" {
+		t.Fatalf("empty savedPath = %q", got)
+	}
+	if err := os.WriteFile(path, []byte("rdp"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := savedPath(name); got == "" {
+		t.Fatal("nonempty savedPath is empty")
+	}
+}
+
 func TestBaselineOnlyTracksBlockedItems(t *testing.T) {
 	items := []Item{
 		{Name: "old.rdp could harm your device", Warning: true},

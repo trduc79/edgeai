@@ -19,11 +19,14 @@ const (
 	edgeBaseEnv  = "EDGEAI_CYBERARK_URL"
 	emailEnv     = "EDGEAI_CYBERARK_EMAIL"
 	accountsPath = "/PasswordVault/v10/Accounts"
+	requestPath  = "/PasswordVault/v10/CreateRequest"
 	loginPath    = "/PasswordVault/v10/logon"
 	samlPath     = "/PasswordVault/v10/logon/saml"
 )
 
 var aliasPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,23}$`)
+var errRequestRequired = errors.New("CyberArk requires an access request")
+var errRequestSatisfied = errors.New("CyberArk access request is already satisfied")
 
 type Config struct {
 	Origin   *url.URL
@@ -75,6 +78,7 @@ type Status struct {
 type Account struct {
 	Index    int      `json:"index"`
 	Alias    string   `json:"key"`
+	Action   string   `json:"action,omitempty"`
 	Account  string   `json:"account"`
 	Cells    []string `json:"cells,omitempty"`
 	Username string   `json:"-"`
@@ -90,14 +94,27 @@ type Accounts struct {
 }
 
 type ConnectResult struct {
-	Preview    bool      `json:"preview"`
-	Account    Account   `json:"account"`
-	Feedback   any       `json:"feedback,omitempty"`
-	VM         string    `json:"-"`
-	VMs        []Machine `json:"vms,omitempty"`
-	VMRequired bool      `json:"vmRequired,omitempty"`
-	Next       string    `json:"next,omitempty"`
-	Tab        string    `json:"tab"`
+	Preview         bool      `json:"preview"`
+	Account         Account   `json:"account"`
+	Feedback        any       `json:"feedback,omitempty"`
+	VM              string    `json:"vm,omitempty"`
+	VMs             []Machine `json:"vms,omitempty"`
+	VMRequired      bool      `json:"vmRequired,omitempty"`
+	RequestRequired bool      `json:"requestRequired,omitempty"`
+	Next            string    `json:"next,omitempty"`
+	Tab             string    `json:"tab"`
+}
+
+type RequestResult struct {
+	Preview        bool      `json:"preview"`
+	Account        Account   `json:"account"`
+	VMs            []Machine `json:"vms,omitempty"`
+	VMRequired     bool      `json:"vmRequired,omitempty"`
+	ReasonRequired bool      `json:"reasonRequired,omitempty"`
+	Submitted      bool      `json:"submitted,omitempty"`
+	Connected      bool      `json:"connected,omitempty"`
+	Next           string    `json:"next,omitempty"`
+	Tab            string    `json:"tab"`
 }
 
 type KeepAliveResult struct {
@@ -403,6 +420,26 @@ func (b *Client) Run(o Opts, which, requestedVM string, authTimeout, downloadTim
 	if err != nil {
 		return nil, err
 	}
+	if connected.RequestRequired {
+		return &RunResult{
+			Connect: connected,
+			Next:    connected.Next,
+		}, nil
+	}
+	sid, _, err := b.On(connected.Tab)
+	if err != nil {
+		return nil, err
+	}
+	deadline := time.Now().Add(8 * time.Second)
+	for {
+		if err := b.connectFailure(sid); err != nil {
+			return &RunResult{Connect: connected}, err
+		}
+		if time.Now().After(deadline) {
+			break
+		}
+		b.Tick(sid, 300*time.Millisecond)
+	}
 	match := downloadMatch
 	if len(match.Extensions) == 0 && len(match.Patterns) == 0 {
 		match, err = downloads.MatchFromEnv()
@@ -556,7 +593,7 @@ func (b *Client) List(o Opts) (*Accounts, error) {
 	rows = aliasRows(rows, aliases)
 	return &Accounts{
 		Tab: browser.ShortID(id), URL: st.URL, Accounts: rows, Resumed: resumed,
-		Next: "Use one configured key, then call cyberark_connect with confirm=true only after the user agrees to download. Unconfigured accounts are not returned.",
+		Next: "Use one configured key with the action reported for it. Call cyberark_connect for connect actions or cyberark_request for request actions, with confirm=true only after the user agrees. Unconfigured accounts are not returned.",
 	}, nil
 }
 
@@ -578,13 +615,31 @@ func pickAccount(rows []Account, which string) (Account, error) {
 	return Account{}, fmt.Errorf("cyberark connect: key %q is not configured or available (available: %s)", which, strings.Join(available, ", "))
 }
 
+func configuredAccount(which string) (Account, error) {
+	which = strings.TrimSpace(which)
+	aliases, err := loadAliases(os.Environ())
+	if err != nil {
+		return Account{}, err
+	}
+	alias := strings.ToLower(which)
+	if _, ok := aliases[alias]; !ok {
+		available := make([]string, 0, len(aliases))
+		for key := range aliases {
+			available = append(available, key)
+		}
+		sort.Strings(available)
+		return Account{}, fmt.Errorf("cyberark request: key %q is not configured (available: %s)", which, strings.Join(available, ", "))
+	}
+	return Account{Alias: alias, Action: "request"}, nil
+}
+
 func (b *Client) vmChooser(sid string) (map[string]any, error) {
 	var chooser map[string]any
 	err := b.call(sid, "chooser()", &chooser)
 	return chooser, err
 }
 
-func (b *Client) selectVM(sid, name string) (string, error) {
+func (b *Client) selectVM(sid, name, action string) (string, error) {
 	var selection struct {
 		OK              bool
 		Open            bool
@@ -660,6 +715,12 @@ func (b *Client) selectVM(sid, name string) (string, error) {
 			continue
 		}
 		if selectedName != "" {
+			if action == "connect" {
+				var request struct{ OK bool }
+				if err := b.call(sid, "confirmVM("+browser.JSArg("request")+")", &request); err == nil && request.OK {
+					return "", errRequestRequired
+				}
+			}
 			waitClosed := func() bool {
 				clickedConnectAt = time.Now()
 				closeDeadline := clickedConnectAt.Add(30 * time.Second)
@@ -672,8 +733,23 @@ func (b *Client) selectVM(sid, name string) (string, error) {
 				}
 				return false
 			}
+			if action == "request" {
+				var connect struct {
+					OK bool
+					X  float64
+					Y  float64
+				}
+				if err := b.call(sid, "confirmVM("+browser.JSArg("connect")+")", &connect); err == nil && connect.OK {
+					if err := b.Mouse(sid, connect.X, connect.Y, "left"); err != nil {
+						return "", err
+					}
+					if waitClosed() {
+						return selectedName, errRequestSatisfied
+					}
+				}
+			}
 			var activated struct{ OK bool }
-			if err := b.call(sid, "activateConnect()", &activated); err == nil && activated.OK {
+			if err := b.call(sid, "activateAction("+browser.JSArg(action)+")", &activated); err == nil && activated.OK {
 				if waitClosed() {
 					return selectedName, nil
 				}
@@ -684,7 +760,7 @@ func (b *Client) selectVM(sid, name string) (string, error) {
 				X    float64
 				Y    float64
 			}
-			if err := b.call(sid, "confirmVM()", &confirm); err == nil && confirm.OK {
+			if err := b.call(sid, "confirmVM("+browser.JSArg(action)+")", &confirm); err == nil && confirm.OK {
 				if err := b.Mouse(sid, confirm.X, confirm.Y, "left"); err != nil {
 					b.Tick(sid, 300*time.Millisecond)
 					continue
@@ -693,7 +769,7 @@ func (b *Client) selectVM(sid, name string) (string, error) {
 					return selectedName, nil
 				}
 				var focused struct{ OK bool }
-				if err := b.call(sid, "focusConnect()", &focused); err == nil && focused.OK {
+				if err := b.call(sid, "focusAction("+browser.JSArg(action)+")", &focused); err == nil && focused.OK {
 					if err := b.KeyEvent(sid, "Enter", true, 0); err == nil {
 						_ = b.KeyEvent(sid, "Enter", false, 0)
 						if waitClosed() {
@@ -717,7 +793,7 @@ func (b *Client) selectVM(sid, name string) (string, error) {
 		}
 	}
 	if selectedName != "" {
-		return "", errors.New("the VM was selected, but CyberArk's Connect button did not become stable and enabled")
+		return "", fmt.Errorf("the VM was selected, but CyberArk's %s button did not become stable and enabled", action)
 	}
 	if selection.Error != "" {
 		names := make([]string, 0, len(selection.Machines))
@@ -810,7 +886,17 @@ func (b *Client) Connect(o Opts, which, requestedVM string, confirm bool) (*Conn
 	}
 	result := &ConnectResult{Account: account, Preview: !confirm, Tab: accounts.Tab}
 	if !confirm {
-		result.Next = "No download was requested. Call again with confirm=true after the user agrees."
+		if account.Action == "request" {
+			result.RequestRequired = true
+			result.Next = "This account offers Request instead of Connect. Preview cyberark_request, then confirm it after the user agrees."
+		} else {
+			result.Next = "No download was requested. Call again with confirm=true after the user agrees."
+		}
+		return result, nil
+	}
+	if account.Action == "request" {
+		result.RequestRequired = true
+		result.Next = "CyberArk requires approval before this account can connect. Call cyberark_request with confirm=true after the user agrees."
 		return result, nil
 	}
 	desiredVM := strings.TrimSpace(requestedVM)
@@ -832,11 +918,19 @@ func (b *Client) Connect(o Opts, which, requestedVM string, confirm bool) (*Conn
 			result.Next = "CyberArk asked which machine to use. Choose one of vms, then call cyberark_connect again with vm set and confirm=true."
 			return true, nil
 		}
-		name, e := b.selectVM(sid, desiredVM)
+		name, e := b.selectVM(sid, desiredVM, "connect")
 		if e != nil {
+			if errors.Is(e, errRequestRequired) {
+				result.RequestRequired = true
+				result.Next = "CyberArk requires approval before this connection. Preview cyberark_request, then confirm it after the user agrees."
+				return true, nil
+			}
 			return true, e
 		}
 		result.VM = name
+		if err := b.connectFailure(sid); err != nil {
+			return true, err
+		}
 		result.Next = "The configured or requested VM was selected and the final Connect button was clicked. Accept Edge's download prompt if it is shown."
 		return true, nil
 	}
@@ -853,7 +947,7 @@ func (b *Client) Connect(o Opts, which, requestedVM string, confirm bool) (*Conn
 		X       float64
 		Y       float64
 	}
-	if err := b.call(sid, fmt.Sprintf("prepare(%d)", account.Index), &prepared); err != nil {
+	if err := b.call(sid, fmt.Sprintf("prepare(%d,%q)", account.Index, "connect"), &prepared); err != nil {
 		return nil, err
 	}
 	if !prepared.OK {
@@ -865,6 +959,16 @@ func (b *Client) Connect(o Opts, which, requestedVM string, confirm bool) (*Conn
 	deadline := time.Now().Add(8 * time.Second)
 	for {
 		b.Tick(sid, 500*time.Millisecond)
+		if err := b.connectFailure(sid); err != nil {
+			return nil, err
+		}
+		var requestAction struct{ OK bool }
+		if err := b.call(sid, "confirmVM("+browser.JSArg("request")+")", &requestAction); err == nil && requestAction.OK {
+			result.RequestRequired = true
+			result.Next = "CyberArk requires approval before this connection. Preview cyberark_request, then confirm it after the user agrees."
+			return result, nil
+		}
+
 		chooser, e := b.vmChooser(sid)
 		if e != nil {
 			return nil, e
@@ -888,4 +992,249 @@ func (b *Client) Connect(o Opts, which, requestedVM string, confirm bool) (*Conn
 	result.Feedback = feedback
 	result.Next = "The RDP download was requested. Accept Edge's download prompt if it is shown."
 	return result, nil
+}
+
+func (b *Client) connectFailure(sid string) error {
+	var failure struct {
+		Found   bool
+		Message string
+		X       float64
+		Y       float64
+	}
+	if err := b.call(sid, "connectFailure()", &failure); err != nil {
+		return err
+	}
+	if !failure.Found {
+		return nil
+	}
+	if failure.X != 0 || failure.Y != 0 {
+		_ = b.Mouse(sid, failure.X, failure.Y, "left")
+	}
+	message := strings.TrimSpace(failure.Message)
+	if code := regexp.MustCompile(`EPVWA\d+`).FindString(message); code != "" {
+		message = code + ": failed to establish the CyberArk session"
+	} else {
+		message = "system error: " + normalize(message)
+		if len(message) > 120 {
+			message = message[:120]
+		}
+	}
+	return fmt.Errorf("CyberArk Connect failed: %s", message)
+}
+
+func (b *Client) Request(o Opts, which, requestedVM, reason string, confirm bool) (*RequestResult, error) {
+	cfg, err := LoadConfig()
+	if err != nil {
+		return nil, err
+	}
+	sid, id, err := b.findTab(cfg, o.Tab)
+	if err != nil {
+		return nil, err
+	}
+	state, err := b.state(sid)
+	if err != nil {
+		return nil, err
+	}
+	if state.Path == requestPath {
+		account, err := configuredAccount(which)
+		if err != nil {
+			return nil, err
+		}
+		return b.fillRequest(browser.ShortID(id), sid, account, reason, confirm)
+	}
+	if confirm {
+		if err := b.normalizeAccounts(o); err != nil {
+			return nil, err
+		}
+	}
+	accounts, err := b.List(o)
+	if err != nil {
+		return nil, err
+	}
+	account, err := pickAccount(accounts.Accounts, which)
+	if err != nil {
+		return nil, err
+	}
+	result := &RequestResult{Account: account, Preview: !confirm, Tab: accounts.Tab}
+	if !confirm {
+		result.Next = "No access request was submitted. Call again with reason and confirm=true after the user agrees."
+		return result, nil
+	}
+	sid, _, err = b.On(accounts.Tab)
+	if err != nil {
+		return nil, err
+	}
+	var prepared struct {
+		OK      bool
+		Account string
+		Cells   []string
+		Error   string
+		X       float64
+		Y       float64
+	}
+	if err := b.call(sid, fmt.Sprintf("prepare(%d,%q)", account.Index, account.Action), &prepared); err != nil {
+		return nil, err
+	}
+	if !prepared.OK {
+		return nil, errors.New(prepared.Error)
+	}
+	if err := b.Mouse(sid, prepared.X, prepared.Y, "left"); err != nil {
+		return nil, err
+	}
+	desiredVM := strings.TrimSpace(requestedVM)
+	if desiredVM == "" {
+		desiredVM = configuredVM(account.Alias)
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		b.Tick(sid, 500*time.Millisecond)
+		state, stateErr := b.state(sid)
+		if stateErr == nil && state.Path == requestPath {
+			return b.fillRequest(accounts.Tab, sid, account, reason, true)
+		}
+		var requestAction struct {
+			OK bool
+			X  float64
+			Y  float64
+		}
+		if err := b.call(sid, "confirmVM("+browser.JSArg("request")+")", &requestAction); err == nil && requestAction.OK {
+			if err := b.Mouse(sid, requestAction.X, requestAction.Y, "left"); err != nil {
+				return nil, err
+			}
+			b.Tick(sid, 500*time.Millisecond)
+			continue
+		}
+		var connectAction struct {
+			OK bool
+			X  float64
+			Y  float64
+		}
+		if err := b.call(sid, "confirmVM("+browser.JSArg("connect")+")", &connectAction); err == nil && connectAction.OK {
+			if err := b.Mouse(sid, connectAction.X, connectAction.Y, "left"); err != nil {
+				return nil, err
+			}
+			result.Connected = true
+			result.Next = "The access request is already satisfied; CyberArk Connect was activated. Accept Edge's download prompt if it is shown."
+			return result, nil
+		}
+		chooser, err := b.vmChooser(sid)
+		if err != nil {
+			return nil, err
+		}
+		if open, _ := chooser["open"].(bool); open {
+			result.VMs = chooserMachines(chooser)
+			if desiredVM == "" {
+				result.VMRequired = true
+				result.Next = "CyberArk asked which connection machine to use. Choose one of vms, then call cyberark_request again with vm set and confirm=true."
+				return result, nil
+			}
+			if _, err := b.selectVM(sid, desiredVM, "request"); err != nil {
+				if errors.Is(err, errRequestSatisfied) {
+					result.Connected = true
+					result.Next = "The access request is already satisfied; CyberArk Connect was activated. Accept Edge's download prompt if it is shown."
+					return result, nil
+				}
+				return nil, err
+			}
+			continue
+		}
+		if time.Now().After(deadline) {
+			break
+		}
+	}
+	return nil, errors.New("CyberArk did not open the Create request page after Request Connection")
+}
+
+func requestWindow(now time.Time) (time.Time, time.Time) {
+	from := now.Truncate(30 * time.Minute)
+	if from.Before(now) {
+		from = from.Add(30 * time.Minute)
+	}
+	return from, from.AddDate(0, 0, 2)
+}
+
+func (b *Client) fillRequest(tab, sid string, account Account, reason string, confirm bool) (*RequestResult, error) {
+	result := &RequestResult{Account: account, Preview: !confirm, Tab: tab}
+	if !confirm {
+		result.Next = "The Create request form is open. Call again with reason and confirm=true to select all remote machines, fill the next two-day window, and send it."
+		return result, nil
+	}
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		result.ReasonRequired = true
+		result.Next = "CyberArk requires a reason. Call cyberark_request again with reason set and confirm=true."
+		return result, nil
+	}
+	from, to := requestWindow(time.Now())
+	args := browser.JSArg(reason) + "," + browser.JSArg(from.Format("01/02/2006")) + "," + browser.JSArg(to.Format("01/02/2006"))
+	var prepared struct {
+		OK      bool
+		Open    bool
+		Error   string
+		Waiting bool
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		prepared = struct {
+			OK      bool
+			Open    bool
+			Error   string
+			Waiting bool
+		}{}
+		if err := b.call(sid, "prepareRequestForm("+args+")", &prepared); err != nil {
+			return nil, err
+		}
+		if prepared.Error != "" {
+			return nil, errors.New(prepared.Error)
+		}
+		if prepared.OK {
+			break
+		}
+		if time.Now().After(deadline) {
+			return nil, errors.New("CyberArk request form did not finish selecting all remote machines")
+		}
+		b.Tick(sid, 300*time.Millisecond)
+	}
+	for _, item := range []struct{ kind, label string }{
+		{"from", from.Format("3:04 PM")},
+		{"to", to.Format("3:04 PM")},
+	} {
+		deadline = time.Now().Add(8 * time.Second)
+		for {
+			var picked struct{ OK, Waiting bool }
+			if err := b.call(sid, "selectRequestTime("+browser.JSArg(item.kind)+","+browser.JSArg(item.label)+")", &picked); err != nil {
+				return nil, err
+			}
+			if picked.OK {
+				break
+			}
+			if time.Now().After(deadline) {
+				return nil, fmt.Errorf("CyberArk did not offer the %s request time %s", item.kind, item.label)
+			}
+			b.Tick(sid, 300*time.Millisecond)
+		}
+	}
+	var submit struct {
+		OK bool
+		X  float64
+		Y  float64
+	}
+	deadline = time.Now().Add(8 * time.Second)
+	for {
+		if err := b.call(sid, "requestSubmit()", &submit); err != nil {
+			return nil, err
+		}
+		if submit.OK {
+			if err := b.Mouse(sid, submit.X, submit.Y, "left"); err != nil {
+				return nil, err
+			}
+			result.Submitted = true
+			result.Next = "The CyberArk connection request was submitted for all remote machines."
+			return result, nil
+		}
+		if time.Now().After(deadline) {
+			return nil, errors.New("CyberArk Send Request did not become enabled")
+		}
+		b.Tick(sid, 300*time.Millisecond)
+	}
 }

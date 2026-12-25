@@ -64,7 +64,7 @@ func TestProtocol(t *testing.T) {
 			t.Error("edge_evaluate must be off by default")
 		}
 	}
-	for _, name := range []string{"cyberark_open", "cyberark_accounts", "cyberark_connect", "cyberark_run", "edge_downloads", "edge_download_keep"} {
+	for _, name := range []string{"cyberark_open", "cyberark_accounts", "cyberark_connect", "cyberark_request", "cyberark_run", "edge_downloads", "edge_download_keep"} {
 		if !names[name] {
 			t.Errorf("MCP tool %s is missing", name)
 		}

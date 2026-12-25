@@ -24,6 +24,7 @@ type Item struct {
 	Warning bool     `json:"warning,omitempty"`
 	Actions []string `json:"actions,omitempty"`
 	Saved   bool     `json:"saved,omitempty"`
+	Path    string   `json:"path,omitempty"`
 	X       float64  `json:"-"`
 	Y       float64  `json:"-"`
 }
@@ -292,6 +293,43 @@ func saved(name string) (bool, error) {
 	return false, nil
 }
 
+func displayPath(path string) string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return path
+	}
+	rel, err := filepath.Rel(home, path)
+	if err == nil && rel != "." && rel != ".." &&
+		!strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return filepath.Join("~", rel)
+	}
+	for _, key := range []string{"EDGEAI_DOWNLOAD_DIR", "GOUI_EDGE_DOWNLOAD_DIR"} {
+		root := strings.TrimSpace(os.Getenv(key))
+		if root == "" {
+			continue
+		}
+		rel, err := filepath.Rel(filepath.Clean(root), path)
+		if err == nil && rel != "." && rel != ".." &&
+			!strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return filepath.Join("%"+key+"%", rel)
+		}
+	}
+	return filepath.Base(path)
+}
+
+func savedPath(name string) string {
+	dir, err := directory()
+	if err != nil {
+		return ""
+	}
+	path := filepath.Join(dir, normalizedName(name))
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() || info.Size() == 0 {
+		return ""
+	}
+	return displayPath(path)
+}
+
 func KeepNew(b *browser.Browser, before map[string]bool, match Match, timeout time.Duration) (Result, error) {
 	allowed, err := compile(match)
 	if err != nil {
@@ -394,6 +432,7 @@ func keepItem(b *browser.Browser, status Status, item Item) (Result, error) {
 				return Result{}, err
 			}
 			if current.Saved {
+				current.Path = savedPath(name)
 				return Result{Download: current, Status: fresh}, nil
 			}
 		}

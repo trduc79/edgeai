@@ -25,10 +25,15 @@ const cyberarkLib = `(() => {
     return r.width > 0 && r.height > 0 &&
       getComputedStyle(e).visibility !== 'hidden' && getComputedStyle(e).display !== 'none';
   };
-  const connectButtons = () => $all('button').filter(visible).filter(e => {
-    const label = clean(e.innerText || e.value);
-    return /^Connect$/i.test(label);
-  });
+  const actionKind = e => {
+    const label = clean(e.innerText || e.getAttribute('aria-label') || e.value);
+    if (/^Connect$/i.test(label)) return 'connect';
+    if (/^Request(?: (?:Access|Connection))?$/i.test(label)) return 'request';
+    return '';
+  };
+  const actionButtons = () => $all('button, [role=button]').filter(visible)
+    .map(element => ({ element, action: actionKind(element) }))
+    .filter(item => item.action);
   const rowOf = button => button.closest('[role=row]') || button.parentElement;
   const rowParts = row => {
     if (!row || !row.getAttribute('row-index')) return row ? [row] : [];
@@ -38,7 +43,7 @@ const cyberarkLib = `(() => {
     const parts = rowParts(row);
     const cells = parts.flatMap(part => $$('td, th, [role=gridcell], [role=rowheader], [data-cell]', part));
     const values = (cells.length ? cells : parts).map(e => clean(e.innerText || e.getAttribute('aria-label')))
-      .filter(Boolean).map(v => v.replace(/\s*Connect\s*/ig, ' ').replace(/\s+/g, ' ').trim())
+      .filter(Boolean).map(v => v.replace(/\s*(?:Connect|Request(?: (?:Access|Connection))?)\s*/ig, ' ').replace(/\s+/g, ' ').trim())
       .filter(Boolean);
     return { account: values.join(' | '), cells: values };
   };
@@ -48,15 +53,16 @@ const cyberarkLib = `(() => {
   }
   function rows() {
     const seen = new Set();
-    return connectButtons().map(button => {
+    return actionButtons().map(item => {
+      const button = item.element;
       const row = rowOf(button);
       if (!row) return null;
       const key = row.getAttribute('row-index') || row;
       if (seen.has(key)) return null;
       seen.add(key);
       const info = rowText(row);
-      return { account: info.account, cells: info.cells, rowText: clean(row.innerText) };
-    }).filter(Boolean).map((row, index) => ({ index, ...row }));
+      return { action: item.action, account: info.account, cells: info.cells, rowText: clean(row.innerText) };
+    }).filter(Boolean).filter(row => row.cells.length).map((row, index) => ({ index, ...row }));
   }
   function prepareLogin(email, submitAllowed) {
     const want = clean(email).toLowerCase();
@@ -188,23 +194,27 @@ const cyberarkLib = `(() => {
     matches[0].click();
     return { ok: true, name: clean(matches[0].getAttribute('aria-label') || textOf(matches[0])) };
   }
-  function confirmVM() {
+  function actionLabel(action) {
+    return action === 'request' ? /^(Request Connection|Request Access)$/i : /^Connect$/i;
+  }
+  function confirmVM(action) {
+    const label = actionLabel(action);
     const hosts = $all('[data-testid="AccPConnectDialogConnectBtn"]');
     const exact = hosts.flatMap(host => [
       ...host.querySelectorAll('button, [role=button]'),
       ...(host.shadowRoot ? host.shadowRoot.querySelectorAll('button, [role=button]') : [])
     ]).filter(visible).find(e =>
-      /^Connect$/i.test(textOf(e)) && !e.disabled && e.getAttribute('aria-disabled') !== 'true');
+      label.test(textOf(e)) && !e.disabled && e.getAttribute('aria-disabled') !== 'true');
     if (exact) {
       const point = pointFor(exact);
       return point ? { ok: true, open: true, exact: true, ...point } : { ok: false, open: true };
     }
     const root = dialogRoots().find(r => $all('button,[role=button]').some(e =>
       (r === e.getRootNode().host || r.contains(e)) &&
-      /^(connect|continue|ok|select|use)$/i.test(textOf(e))));
+      (label.test(textOf(e)) || /^(continue|ok|select|use)$/i.test(textOf(e)))));
     if (!root) return { ok: false };
     const button = $all('button,[role=button]').filter(e => rContains(root, e)).filter(visible)
-      .find(e => /^(connect|continue|ok|select|use)$/i.test(textOf(e)) && !e.disabled && e.getAttribute('aria-disabled') !== 'true');
+      .find(e => (label.test(textOf(e)) || /^(continue|ok|select|use)$/i.test(textOf(e))) && !e.disabled && e.getAttribute('aria-disabled') !== 'true');
     if (!button) return { ok: false, open: true };
     const point = pointFor(button);
     return point ? { ok: true, open: true, ...point } : { ok: false, open: true };
@@ -214,6 +224,15 @@ const cyberarkLib = `(() => {
     const details = $all('*').find(e => /^Remote Connection Details$/i.test(clean(e.innerText)));
     return { open: exact.some(visible) || !!details && visible(details) };
   }
+  function connectFailure() {
+    const overlay = $all('.feedback-modal, [role=alertdialog], [role=dialog]').filter(visible)
+      .find(e => /failed to connect|could not be established|EPVWA\d+/i.test(textOf(e)));
+    if (!overlay) return { found: false };
+    const button = $$('button, [role=button]', overlay).filter(visible)
+      .find(e => /^(close|ok|dismiss)$/i.test(textOf(e)));
+    const point = button && pointFor(button);
+    return { found: true, message: textOf(overlay), ...(point ? point : {}) };
+  }
   function selectedVM(want) {
     const needle = clean(want).toLowerCase();
     const fields = $all('[role=combobox]').filter(visible);
@@ -222,25 +241,78 @@ const cyberarkLib = `(() => {
         !/^(select key|custom filter|safe name)/i.test(text));
     return { name: selected || '', matches: !!selected && selected.toLowerCase() === needle };
   }
-  function focusConnect() {
+  function focusAction(action) {
+    const label = actionLabel(action);
     const hosts = $all('[data-testid="AccPConnectDialogConnectBtn"]');
     const button = hosts.flatMap(host => [
       ...host.querySelectorAll('button, [role=button]'),
       ...(host.shadowRoot ? host.shadowRoot.querySelectorAll('button, [role=button]') : [])
-    ]).filter(visible).find(e => /^Connect$/i.test(textOf(e)) && !e.disabled && e.getAttribute('aria-disabled') !== 'true');
+    ]).filter(visible).find(e => label.test(textOf(e)) && !e.disabled && e.getAttribute('aria-disabled') !== 'true');
     if (!button) return { ok: false };
     button.focus();
     return { ok: document.activeElement === button || button.contains(document.activeElement) };
   }
-  function activateConnect() {
+  function activateAction(action) {
+    const label = actionLabel(action);
     const hosts = $all('[data-testid="AccPConnectDialogConnectBtn"]');
     const button = hosts.flatMap(host => [
       ...host.querySelectorAll('button, [role=button]'),
       ...(host.shadowRoot ? host.shadowRoot.querySelectorAll('button, [role=button]') : [])
-    ]).filter(visible).find(e => /^Connect$/i.test(textOf(e)) && !e.disabled && e.getAttribute('aria-disabled') !== 'true');
+    ]).filter(visible).find(e => label.test(textOf(e)) && !e.disabled && e.getAttribute('aria-disabled') !== 'true');
     if (!button) return { ok: false };
     button.click();
     return { ok: true };
+  }
+  function setValue(field, value) {
+    const prototype = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(prototype, 'value')?.set;
+    if (setter) setter.call(field, value);
+    else field.value = value;
+    field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: value }));
+    field.dispatchEvent(new Event('change', { bubbles: true }));
+    field.dispatchEvent(new Event('blur', { bubbles: true }));
+  }
+  function prepareRequestForm(reason, fromDate, toDate) {
+    const reasonField = $all('[data-testid="input-wrapper-ReasonFreeText"]').find(visible);
+    const remote = $all('[data-testid="input-wrapper-PSMRemoteMachine"]').find(e => e.closest('p-multiselect'));
+    const fromField = $all('#from-calendar-inputId').find(visible);
+    const toField = $all('#to-calendar-inputId').find(visible);
+    if (!reasonField || !remote || !fromField || !toField) return { ok: false, error: 'CyberArk Create request form is not stable' };
+    setValue(reasonField, reason);
+    setValue(fromField, fromDate);
+    setValue(toField, toDate);
+    const root = remote.closest('p-multiselect');
+    const selectAll = $all('input[type=checkbox]', root.getRootNode()).filter(visible)
+      .find(e => /all items/i.test(e.getAttribute('aria-label') || e.value || ''));
+    if (!selectAll) {
+      const trigger = root.querySelector('.p-multiselect-dropdown');
+      if (trigger && root.querySelector('input[role=combobox]')?.getAttribute('aria-expanded') !== 'true') trigger.click();
+      return { ok: false, waiting: true };
+    }
+    if (!selectAll.checked) selectAll.click();
+    const choices = $all('[role=option]', root.getRootNode()).filter(visible);
+    return choices.length && choices.every(e => e.getAttribute('aria-selected') === 'true')
+      ? { ok: true }
+      : { ok: false, waiting: true };
+  }
+  function selectRequestTime(kind, label) {
+    const select = $all('[data-testid="' + kind + '-timepicker"]').find(visible);
+    if (!select) return { ok: false };
+    if (clean(select.getAttribute('title')) === clean(label)) return { ok: true };
+    const option = $all('[role=option]').filter(visible).find(e => clean(textOf(e)) === clean(label));
+    if (option) {
+      option.click();
+      return { ok: true };
+    }
+    const trigger = select.querySelector('.p-select-dropdown');
+    if (trigger && select.getAttribute('aria-expanded') !== 'true') trigger.click();
+    return { ok: false, waiting: true };
+  }
+  function requestSubmit() {
+    const button = $all('[data-testid="form-button-accPSendRequestBtn"]').filter(visible).find(e =>
+      !e.disabled && e.getAttribute('aria-disabled') !== 'true');
+    const point = button && pointFor(button);
+    return point ? { ok: true, ...point } : { ok: false };
   }
   function rContains(root, element) {
     if (root.contains(element)) return true;
@@ -253,16 +325,20 @@ const cyberarkLib = `(() => {
     }
     return false;
   }
-  function prepare(index) {
+  function prepare(index, action) {
     $all('[data-edgeai-cyberark-target]').forEach(e => e.removeAttribute('data-edgeai-cyberark-target'));
     const current = rows();
     const hit = current.find(r => r.index === index);
     if (!hit) return { ok: false, error: 'account row is no longer available; list accounts again' };
-    const button = connectButtons().find(b => {
+    if (hit.action !== action) {
+      return { ok: false, error: 'account action changed from ' + hit.action + '; list accounts again' };
+    }
+    const button = actionButtons().find(item => item.action === action && (() => {
+      const b = item.element;
       const row = rowOf(b);
       return row && rowText(row).account === hit.account;
-    });
-    if (!button) return { ok: false, error: 'Connect button is no longer available; list accounts again' };
+    })())?.element;
+    if (!button) return { ok: false, error: action + ' button is no longer available; list accounts again' };
     button.setAttribute('data-edgeai-cyberark-target', 'yes');
     const point = pointFor(button);
     if (!point) {
@@ -270,5 +346,5 @@ const cyberarkLib = `(() => {
     }
     return { ok: true, account: hit.account, cells: hit.cells, ...point };
   }
-  return { state, rows, prepareLogin, loginNext, resume, chooser, chooseVM, openVM, pickVM, confirmVM, vmDialog, selectedVM, focusConnect, activateConnect, prepare };
+  return { state, rows, prepareLogin, loginNext, resume, chooser, chooseVM, openVM, pickVM, confirmVM, vmDialog, connectFailure, selectedVM, focusAction, activateAction, prepareRequestForm, selectRequestTime, requestSubmit, prepare };
 })()`

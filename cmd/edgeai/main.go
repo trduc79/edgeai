@@ -160,11 +160,15 @@ Outlook mail on the web (outlook.cloud.microsoft/mail; never sends or deletes; "
 
 CyberArk web automation (configured with EDGEAI_CYBERARK_URL):
   cyberark open               open the configured accounts page and follow its SAML sign-in redirect
-  cyberark accounts           list account rows with a Connect action
+  cyberark accounts           list account rows with Connect or Request actions
   cyberark connect <account>  preview connecting to the account identified by index or text
                               --yes actually requests the RDP download (no password is read).
                               If several machines are offered, use --vm <name>; otherwise the
                               names are returned for the user to choose
+  cyberark request <account>  preview requesting access for an account whose action is Request
+                              --yes opens Request Connection, fills --reason, selects all
+                              remote machines, and requests from now through two days later
+                              at the same half-hour slot. Use --vm when a machine is required
   cyberark run <account> --yes full stealth flow: wait for manual sign-in, connect,
                               then Keep and verify one new allowlisted RDP in the hidden
                               edge://downloads tab; falls back to goui only if that page fails
@@ -378,6 +382,7 @@ func main() {
 	fs.StringVar(&pointIndex, "index", "", "")
 	pointText := fs.String("text", "", "")
 	vm := fs.String("vm", "", "")
+	reason := fs.String("reason", "", "")
 
 	// Allow flags anywhere: split argv into flags and positionals.
 	var flagArgs, pos []string
@@ -589,7 +594,7 @@ func main() {
 		Account: *account, Since: *since, Pages: *pages, Kind: *kind, Chats: *nChats, JSON: *asJSON, Thread: *thread, Preserve: *preserveRead,
 		AuthTimeout: *authTimeout, DownloadTimeout: *downloadTimeout,
 		DownloadExtensions: downloadExtensions, DownloadPatterns: downloadPatterns,
-		Profile: *profile, NewTab: *newTab, Folder: *folder, Unread: *unread, Report: *report, Email: *loginEmail, Index: pointIndex, Text: *pointText, VM: *vm, To: *moveTo, ToMailbox: *toMailbox, Yes: *yes, All: *all, Refresh: *refresh, Dax: *dax, Table: *tableOnly, Parent: *parent, Mailbox: *mailbox}
+		Profile: *profile, NewTab: *newTab, Folder: *folder, Unread: *unread, Report: *report, Email: *loginEmail, Index: pointIndex, Text: *pointText, VM: *vm, Reason: *reason, To: *moveTo, ToMailbox: *toMailbox, Yes: *yes, All: *all, Refresh: *refresh, Dax: *dax, Table: *tableOnly, Parent: *parent, Mailbox: *mailbox}
 	switch cmd {
 	case "eval":
 		if *file != "" {
