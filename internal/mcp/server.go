@@ -414,7 +414,7 @@ func tools(run cmds.Runner, allowEval bool) []tool {
 	ts = append(ts,
 		tool{"cyberark_open", "CyberArk: open the accounts page configured in EDGEAI_CYBERARK_URL and follow its SAML entry point. " +
 			"It uses EDGEAI_CYBERARK_EMAIL when configured, otherwise the signed-in Edge profile email; if neither is available, it leaves sign-in to the user. " +
-			"It enters only that locally read email, waits for authentication, and brings a Windows passkey prompt to the foreground. " +
+			"It opens or resumes the current SAML page, then hands authentication to Edge and the user without clicking, typing, or activating the prompt. " +
 			"It never handles the user's password, passkey response, or MFA.",
 			schema(map[string]any{"tab": pTab}),
 			cyberarkCmd("open", func(a args, r *cmds.Request) {})},

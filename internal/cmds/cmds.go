@@ -315,7 +315,7 @@ func runCyberArk(b *browser.Browser, r Request) (any, error) {
 	opts := cyberark.Opts{Tab: r.Tab}
 	switch sub := arg(r, 0); sub {
 	case "", "open":
-		return client.Open(opts)
+		return client.OpenUntil(opts, r.AuthTimeout)
 	case "accounts":
 		return client.List(opts)
 	case "keepalive":

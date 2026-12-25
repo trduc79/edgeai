@@ -46,6 +46,41 @@ func TestLoadConfigRejectsCredentialsAndHTTP(t *testing.T) {
 	}
 }
 
+func TestCyberArkLoginStatusWaitsForAuthentication(t *testing.T) {
+	origin, err := url.Parse("https://vault.example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{Origin: origin}
+	st := PageState{
+		Hostname: cfg.Origin.Hostname(),
+		Path:     loginPath,
+		URL:      cfg.Origin.String() + loginPath,
+		Title:    "CyberArk Sign In",
+	}
+	got := status("TAB", st.Title, st, cfg)
+	if !got.AuthRequired || got.Ready {
+		t.Fatalf("status = %+v, want authentication wait", got)
+	}
+	if got.Next != "Finish authentication in Edge, then call cyberark_accounts." {
+		t.Fatalf("next = %q", got.Next)
+	}
+}
+
+func TestShouldStartSAMLReusesAuthAndReadyTabs(t *testing.T) {
+	for _, current := range []Status{
+		{Ready: true},
+		{AuthRequired: true},
+	} {
+		if shouldStartSAML(current) {
+			t.Fatalf("should restart SAML for %+v", current)
+		}
+	}
+	if !shouldStartSAML(Status{}) {
+		t.Fatal("idle page should start SAML")
+	}
+}
+
 func TestPickAccount(t *testing.T) {
 	rows := []Account{
 		{Index: 0, Alias: "prod", Account: "Production | prod"},
@@ -135,6 +170,17 @@ func TestRedactPrivateEmailFromOutput(t *testing.T) {
 		if got := redactPrivateEmail("sign in as "+value, email); strings.Contains(strings.ToLower(got), strings.ToLower(value)) {
 			t.Errorf("redactPrivateEmail(%q) = %q", value, got)
 		}
+	}
+}
+
+func TestRedactAuthenticationURLRemovesQuery(t *testing.T) {
+	const raw = "https://login.microsoftonline.com/tenant/bridge/fido?SAMLRequest=private#secret"
+	if got := redactAuthenticationURL(raw); strings.Contains(got, "SAMLRequest") || strings.Contains(got, "#secret") {
+		t.Fatalf("authentication URL was not sanitized: %q", got)
+	}
+	const account = "https://vault.example.test/PasswordVault/v10/Accounts"
+	if got := redactAuthenticationURL(account); got != account {
+		t.Fatalf("account URL changed: %q", got)
 	}
 }
 

@@ -46,80 +46,99 @@ func normalizedName(raw string) string {
 	return strings.TrimSpace(name)
 }
 
-const listJS = `(() => {
-  const app = document.querySelector('downloads-full-page-app');
-  const list = app?.shadowRoot?.querySelector('downloads-list');
-  const items = list?.shadowRoot ? [...list.shadowRoot.querySelectorAll('download-item')] : [];
-  const flat = root => {
-    const out = [];
-    const walk = node => {
-      for (const e of node.querySelectorAll('*')) {
-        out.push(e);
-        if (e.shadowRoot) walk(e.shadowRoot);
+const downloadsLib = `(() => {
+  const clean = text => (text || '').replace(/\\s+/g, ' ').trim();
+  const roots = start => {
+    const out = [], seen = new Set();
+    const add = root => {
+      if (!root || seen.has(root)) return;
+      seen.add(root);
+      out.push(root);
+      for (const element of [...root.querySelectorAll('*')]) {
+        if (element.shadowRoot) add(element.shadowRoot);
+        if (element.tagName === 'IFRAME' || element.tagName === 'FRAME') {
+          try { add(element.contentDocument); } catch (_) {}
+        }
       }
     };
-    walk(root);
+    add(start);
     return out;
   };
-  return items.map(item => {
-    const root = item.shadowRoot;
-    const text = (root?.textContent || '').replace(/\\s+/g, ' ').trim();
-    const controls = root ? flat(root).filter(e => /^(BUTTON|A|MAI-BUTTON)$/.test(e.tagName) ||
-      ['button','link'].includes(e.getAttribute('role'))) : [];
-    const actions = controls.map(e => (e.getAttribute('aria-label') || e.innerText || e.textContent || '')
-      .replace(/\\s+/g, ' ').trim()).filter(Boolean);
-    const keep = controls.find(e => /(^|\\s)Keep($|\\s)/i.test(
-      (e.getAttribute('aria-label') || e.innerText || e.textContent || '').replace(/\\s+/g, ' ').trim()));
-    const rect = keep?.getBoundingClientRect();
-    let name = text;
+  const elements = (root, selector) => {
+    const out = [], seen = new Set();
+    for (const part of roots(root)) {
+      for (const element of part.querySelectorAll(selector)) {
+        if (!seen.has(element)) {
+          seen.add(element);
+          out.push(element);
+        }
+      }
+    }
+    return out;
+  };
+  const controls = item => elements(item.shadowRoot, 'button, a, mai-button, [role=button], [role=link]');
+  const label = element => clean(element.getAttribute('aria-label') || element.innerText || element.textContent);
+  const itemText = item => clean(item.shadowRoot?.textContent || '');
+  const normalized = text => {
+    const value = clean(text);
+    const i = value.toLowerCase().indexOf(' could harm your device');
+    return i >= 0 ? value.slice(0, i).trim() : value;
+  };
+  const pointFor = (element, scroll) => {
+    if (scroll) {
+      element.scrollIntoView({block:'center', inline:'center', behavior:'instant'});
+      let frameWindow = element.ownerDocument.defaultView;
+      while (frameWindow?.frameElement) {
+        frameWindow.frameElement.scrollIntoView({block:'center', inline:'center', behavior:'instant'});
+        frameWindow = frameWindow.parent;
+      }
+    }
+    const r = element.getBoundingClientRect();
+    let left = r.left + r.width / 2, top = r.top + r.height / 2;
+    let win = element.ownerDocument.defaultView;
+    while (win && win.frameElement) {
+      const frame = win.frameElement.getBoundingClientRect();
+      const style = win.frameElement.ownerDocument.defaultView.getComputedStyle(win.frameElement);
+      left += frame.left + (parseFloat(style.borderLeftWidth) || 0);
+      top += frame.top + (parseFloat(style.borderTopWidth) || 0);
+      win = win.parent;
+    }
+    return r.width > 0 && r.height > 0 ? {x:left, y:top} : null;
+  };
+  const downloads = () => elements(document, 'download-item');
+  const keepControl = item => controls(item).find(element => /^Keep$/i.test(label(element)));
+  const list = () => downloads().map(item => {
+    const text = itemText(item);
+    const actions = controls(item).map(label).filter(Boolean);
     const warning = text.toLowerCase().includes('could harm your device');
-    const marker = warning ? ' could harm your device' : '';
-    if (marker) {
-      const i = text.toLowerCase().indexOf(marker);
+    const keep = keepControl(item);
+    const point = keep ? pointFor(keep, false) : null;
+    let name = text;
+    if (warning) {
+      const i = text.toLowerCase().indexOf(' could harm your device');
       name = text.slice(0, i) + ' could harm your device. Do you want to keep it anyway?';
-    } else if (actions.length) {
-      name = text;
+    } else {
       for (const action of actions) {
         const i = name.indexOf(action);
         if (i >= 0) name = name.slice(0, i);
       }
     }
-    return {name: name.trim(), warning, actions,
-      x: rect ? rect.left + rect.width / 2 : 0,
-      y: rect ? rect.top + rect.height / 2 : 0};
+    return {name:name.trim(), warning, actions, x:point?.x || 0, y:point?.y || 0};
   });
+  const locate = name => {
+    const matches = downloads().filter(item =>
+      normalized(itemText(item)).toLowerCase() === name.toLowerCase());
+    if (matches.length !== 1) return {matches:matches.length, found:false};
+    const keep = keepControl(matches[0]);
+    if (!keep) return {matches:1, found:false};
+    const point = keep && pointFor(keep, true);
+    return point ? {matches:1, found:true, ...point} : {matches:1, found:false};
+  };
+  return {list, locate};
 })()`
 
-const keepJS = `name => {
-  const app = document.querySelector('downloads-full-page-app');
-  const list = app?.shadowRoot?.querySelector('downloads-list');
-  const items = list?.shadowRoot ? [...list.shadowRoot.querySelectorAll('download-item')] : [];
-  const walk = root => {
-    const out = [];
-    for (const e of root.querySelectorAll('*')) {
-      out.push(e);
-      if (e.shadowRoot) out.push(...walk(e.shadowRoot));
-    }
-    return out;
-  };
-  const normalized = text => {
-    let value = text.replace(/\\s+/g, ' ').trim();
-    const i = value.toLowerCase().indexOf(' could harm your device');
-    return i >= 0 ? value.slice(0, i).trim() : value;
-  };
-  const matches = items.filter(item => {
-    const text = normalized(item.shadowRoot?.textContent || '');
-    return text.toLowerCase() === name.toLowerCase();
-  });
-  if (matches.length !== 1) return {clicked:false, matches:matches.length};
-  const controls = walk(matches[0].shadowRoot);
-  const keep = controls.find(e => /^Keep$/i.test((e.getAttribute('aria-label') || e.textContent || '')
-    .replace(/\\s+/g, ' ').trim()));
-  const button = keep?.matches?.('button,a') ? keep : keep?.shadowRoot?.querySelector('button,a');
-  if (!button) return {clicked:false, matches:1};
-  button.click();
-  return {clicked:true, matches:1};
-}`
+const listJS = `(` + downloadsLib + `).list()`
+const locateKeepJS = `name => (` + downloadsLib + `).locate(name)`
 
 func tab(b *browser.Browser) (browser.Tab, string, error) {
 	tabs, err := b.Tabs()
@@ -339,17 +358,25 @@ func keepItem(b *browser.Browser, status Status, item Item) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	if err := b.Visible(sid, status.Tab); err != nil {
+		return Result{}, fmt.Errorf("bring edge://downloads to the foreground: %w", err)
+	}
 	var dom struct {
-		Clicked bool `json:"clicked"`
-		Matches int  `json:"matches"`
+		Found   bool    `json:"found"`
+		Matches int     `json:"matches"`
+		X       float64 `json:"x"`
+		Y       float64 `json:"y"`
 	}
-	if err := b.EvalIn(sid, fmt.Sprintf("(%s)(%s)", keepJS, browser.JSArg(name)), &dom); err != nil {
-		return Result{}, fmt.Errorf("invoke Keep for %q in edge://downloads: %w", name, err)
+	if err := b.EvalIn(sid, fmt.Sprintf("(%s)(%s)", locateKeepJS, browser.JSArg(name)), &dom); err != nil {
+		return Result{}, fmt.Errorf("locate Keep for %q in edge://downloads: %w", name, err)
 	}
-	if !dom.Clicked {
+	if !dom.Found {
 		return Result{}, fmt.Errorf("edge://downloads exposed %d matching item(s) for %q but no Keep control", dom.Matches, name)
 	}
-	verification := time.Now().Add(8 * time.Second)
+	if err := b.Mouse(sid, dom.X, dom.Y, "left"); err != nil {
+		return Result{}, fmt.Errorf("click Keep for %q in edge://downloads: %w", name, err)
+	}
+	verification := time.Now().Add(30 * time.Second)
 	for {
 		fresh, err := Refresh(b)
 		if err != nil {
