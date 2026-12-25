@@ -2,5 +2,5 @@
 
 package browser
 
-// BringPasskeyWindow finds a Windows passkey dialog and keeps it in front.
+// BringPasskeyWindow is unavailable on non-Windows platforms.
 func BringPasskeyWindow() bool { return false }

@@ -165,6 +165,11 @@ CyberArk web automation (configured with EDGEAI_CYBERARK_URL):
                               --yes actually requests the RDP download (no password is read).
                               If several machines are offered, use --vm <name>; otherwise the
                               names are returned for the user to choose
+  cyberark run <account> --yes full stealth flow: wait for manual sign-in, connect,
+                              then Keep and verify one new allowlisted RDP in the hidden
+                              edge://downloads tab; falls back to goui only if that page fails
+  downloads                   list Edge's hidden edge://downloads items, warnings and actions
+  downloads keep <file> --yes  click Keep for one exact/unique allowlisted warning item
 
 Power BI on the web (app.powerbi.com; reads, and changes slicers: view state only, never saved; no exports):
   powerbi [status]            which Power BI tab is used, signed in, report and page open
@@ -284,6 +289,7 @@ Short forms (-t 3 is --tab 3; a value goes in the next argument, or -t=3; -h is 
   Teams      -W --account  -S --since  -G --pages  -k --kind  -n --chats  -H --thread
   Mail       -f --folder  -u --unread  -m --mailbox  -R --parent  -o --to  -B --to-mailbox
              -a --all  -y --yes
+  CyberArk   --auth-timeout 5m  --download-timeout 90s
   Browser    -p --profile  -T --new-tab
   Power BI   -r --report  -l --login-email  -i --index  -X --text  -Z --refresh  -A --dax  -Q --table
 
@@ -351,6 +357,17 @@ func main() {
 	moveTo := fs.String("to", "", "")
 	toMailbox := fs.String("to-mailbox", "", "")
 	yes := fs.Bool("yes", false, "")
+	authTimeout := fs.Duration("auth-timeout", 5*time.Minute, "")
+	downloadTimeout := fs.Duration("download-timeout", 90*time.Second, "")
+	var downloadExtensions, downloadPatterns []string
+	fs.Func("extension", "allowed download extension; repeatable", func(v string) error {
+		downloadExtensions = append(downloadExtensions, v)
+		return nil
+	})
+	fs.Func("pattern", "allowed download filename regex; repeatable", func(v string) error {
+		downloadPatterns = append(downloadPatterns, v)
+		return nil
+	})
 	all := fs.Bool("all", false, "")
 	refresh := fs.Bool("refresh", false, "")
 	parent := fs.String("parent", "", "")
@@ -570,6 +587,8 @@ func main() {
 	req := cmds.Request{Cmd: cmd, Args: rest, Tab: *tab, Force: *force, Submit: *submit, Append: *appendText,
 		Full: *full, Main: *mainOnly, Selector: *selector, Max: *maxChars, Limit: *limit, Chars: *chars, OnDialog: *onDialog,
 		Account: *account, Since: *since, Pages: *pages, Kind: *kind, Chats: *nChats, JSON: *asJSON, Thread: *thread, Preserve: *preserveRead,
+		AuthTimeout: *authTimeout, DownloadTimeout: *downloadTimeout,
+		DownloadExtensions: downloadExtensions, DownloadPatterns: downloadPatterns,
 		Profile: *profile, NewTab: *newTab, Folder: *folder, Unread: *unread, Report: *report, Email: *loginEmail, Index: pointIndex, Text: *pointText, VM: *vm, To: *moveTo, ToMailbox: *toMailbox, Yes: *yes, All: *all, Refresh: *refresh, Dax: *dax, Table: *tableOnly, Parent: *parent, Mailbox: *mailbox}
 	switch cmd {
 	case "eval":

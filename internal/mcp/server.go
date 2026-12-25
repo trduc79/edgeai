@@ -434,6 +434,42 @@ func tools(run cmds.Runner, allowEval bool) []tool {
 				r.VM = a.str("vm")
 				r.Yes = a.boolean("confirm")
 			})},
+		tool{"cyberark_run", "CyberArk: complete the full stealth workflow for one configured account. " +
+			"Waits for manual Microsoft/Windows authentication, connects through CyberArk DOM automation, and clicks Keep plus verifies the exact file on the hidden edge://downloads page. " +
+			"It never handles credentials. If edge://downloads cannot be automated, the result says fallback=goui.",
+			schema(map[string]any{
+				"account":                desc(pStr, "Configured public-safe account alias, e.g. prod"),
+				"vm":                     desc(pStr, "Exact configured machine name; omit to use EDGEAI_CYBERARK_<ALIAS>_VM"),
+				"authTimeoutSeconds":     desc(pNum, "Manual authentication wait, default 300 seconds"),
+				"downloadTimeoutSeconds": desc(pNum, "New RDP warning wait, default 90 seconds"),
+				"extensions":             map[string]any{"type": "array", "items": pStr, "description": "Allowed download extensions; overrides environment defaults"},
+				"patterns":               map[string]any{"type": "array", "items": pStr, "description": "Allowed filename regexes; combined with extensions using AND"},
+				"confirm":                desc(pBool, "true = request and keep the allowlisted RDP download"),
+				"tab":                    pTab,
+			}, "account", "confirm"),
+			cyberarkCmd("run", func(a args, r *cmds.Request) {
+				r.Args = append(r.Args, a.str("account"))
+				r.VM = a.str("vm")
+				r.Yes = a.boolean("confirm")
+				r.AuthTimeout = time.Duration(a.num("authTimeoutSeconds", 300)) * time.Second
+				r.DownloadTimeout = time.Duration(a.num("downloadTimeoutSeconds", 90)) * time.Second
+				r.DownloadExtensions = strs(a, "extensions")
+				r.DownloadPatterns = strs(a, "patterns")
+			})},
+		tool{"edge_downloads", "List Edge's hidden edge://downloads items, warnings and actions through the shadow DOM. Read-only.",
+			schema(nil),
+			do(func(a args) cmds.Request { return cmds.Request{Cmd: "downloads"} })},
+		tool{"edge_download_keep", "Click Keep for one exact/unique allowlisted blocked item in hidden edge://downloads, then verify the exact nonzero file exists. Requires confirmation.",
+			schema(map[string]any{
+				"file":       desc(pStr, "Exact filename or unique substring"),
+				"extensions": map[string]any{"type": "array", "items": pStr, "description": "Allowed download extensions; overrides environment defaults"},
+				"patterns":   map[string]any{"type": "array", "items": pStr, "description": "Allowed filename regexes"},
+				"confirm":    desc(pBool, "Approve the allowlisted warning override"),
+			}, "file", "confirm"),
+			do(func(a args) cmds.Request {
+				return cmds.Request{Cmd: "downloads", Args: []string{"keep", a.str("file")}, Yes: a.boolean("confirm"),
+					DownloadExtensions: strs(a, "extensions"), DownloadPatterns: strs(a, "patterns")}
+			})},
 	)
 	pbi := func(sub string, build func(a args, r *cmds.Request)) func(a args) (any, error) {
 		return do(func(a args) cmds.Request {

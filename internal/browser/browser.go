@@ -53,11 +53,11 @@ type core struct {
 	conn     *cdp.Conn
 	sessions map[string]string // targetId -> sessionId
 	ev       *events
-	enabled  map[string]bool   // sessionId -> feedback domains enabled
-	pump     map[string]bool   // sessionId -> page is hidden: force frames while waiting (Teams)
-	awake    map[string]bool   // sessionId -> focus emulation is on, so a minimized or covered tab keeps rendering (mirror.go)
+	enabled  map[string]bool // sessionId -> feedback domains enabled
+	pump     map[string]bool // sessionId -> page is hidden: force frames while waiting (Teams)
+	awake    map[string]bool // sessionId -> focus emulation is on, so a minimized or covered tab keeps rendering (mirror.go)
 	leases   leaseBook
-	casts    sync.Map          // targetId -> *screencast (mirror.go)
+	casts    sync.Map // targetId -> *screencast (mirror.go)
 
 	wins    []*winSlot          // the window pool (window.go)
 	winOf   map[string]*winSlot // owner -> its window
@@ -448,6 +448,27 @@ func (b *Browser) NewTab(url string) (Tab, error) {
 		}
 	}
 	return b.tabInfo(id)
+}
+
+// OpenBackground opens url in a tab without activating it or changing the
+// selected target.
+func (b *Browser) OpenBackground(url string) (Tab, error) {
+	var r struct {
+		TargetID string `json:"targetId"`
+	}
+	if err := b.Call("", "Target.createTarget", map[string]any{"url": url, "background": true}, &r); err != nil {
+		return Tab{}, err
+	}
+	if err := b.claim(r.TargetID, b.Label); err != nil {
+		return Tab{}, err
+	}
+	sid, err := b.Session(r.TargetID)
+	if err != nil {
+		return Tab{}, err
+	}
+	b.SetPump(sid, true)
+	b.waitLoad(sid, 10*time.Second)
+	return b.tabInfo(r.TargetID)
 }
 
 // CloseTab closes a tab.
