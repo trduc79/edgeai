@@ -228,6 +228,17 @@ func redactPrivateEmail(value, email string) string {
 	return value
 }
 
+func redactAuthenticationURL(value string) string {
+	u, err := url.Parse(value)
+	if err != nil || (!browser.IsMicrosoftLoginHost(u.Hostname()) &&
+		!strings.HasPrefix(u.Path, loginPath)) {
+		return value
+	}
+	u.RawQuery = ""
+	u.Fragment = ""
+	return u.String()
+}
+
 func (b *Client) findTab(cfg Config, explicit string) (sid, id string, err error) {
 	if explicit != "" {
 		sid, id, err = b.On(explicit)
@@ -281,99 +292,28 @@ func status(tab, title string, state PageState, cfg Config) Status {
 	return Status{Tab: tab, URL: state.URL, Title: title, Ready: ready, AuthRequired: auth, Next: next}
 }
 
-func (b *Client) advanceLogin(sid, email string, submitAllowed bool) (string, error) {
-	var login struct {
-		Kind  string
-		Found bool
-		X     float64
-		Y     float64
-	}
-	if err := b.call(sid, "prepareLogin("+browser.JSArg(email)+","+fmt.Sprint(submitAllowed)+")", &login); err != nil {
-		return "", errors.New(redactPrivateEmail(err.Error(), email))
-	}
-	if !login.Found {
-		return "", nil
-	}
-	switch login.Kind {
-	case "account", "passkey":
-		if err := b.Mouse(sid, login.X, login.Y, "left"); err != nil {
-			return "", err
-		}
-		b.Tick(sid, time.Second)
-		return login.Kind, nil
-	case "email":
-		if err := b.Mouse(sid, login.X, login.Y, "left"); err != nil {
-			return "", err
-		}
-		b.Tick(sid, 100*time.Millisecond)
-		if err := b.CallWatch(sid, "Input.insertText", map[string]any{"text": email}, nil); err != nil {
-			return "", errors.New(redactPrivateEmail(err.Error(), email))
-		}
-		var filled bool
-		if err := b.EvalIn(sid, `!!document.querySelector("#i0116")?.value`, &filled); err != nil {
-			return "", err
-		}
-		if !filled {
-			for _, char := range email {
-				if err := b.KeyEvent(sid, string(char), true, 0); err != nil {
-					return "", err
-				}
-				if err := b.KeyEvent(sid, string(char), false, 0); err != nil {
-					return "", err
-				}
-			}
-			if err := b.EvalIn(sid, `!!document.querySelector("#i0116")?.value`, &filled); err != nil {
-				return "", err
-			}
-			if !filled {
-				setEmail := `(value => {
-					const input = document.querySelector("#i0116");
-					if (!input) return false;
-					const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
-					setter.call(input, value);
-					input.dispatchEvent(new Event("input", { bubbles: true }));
-					input.dispatchEvent(new Event("change", { bubbles: true }));
-					return !!input.value;
-				})(` + browser.JSArg(email) + `)`
-				if err := b.EvalIn(sid, setEmail, &filled); err != nil {
-					return "", errors.New(redactPrivateEmail(err.Error(), email))
-				}
-				if !filled {
-					return "", errors.New("the Microsoft login email field did not accept the configured email")
-				}
-			}
-		}
-		var next struct {
-			Found bool
-			X     float64
-			Y     float64
-		}
-		if err := b.call(sid, "loginNext()", &next); err != nil {
-			return "", errors.New(redactPrivateEmail(err.Error(), email))
-		}
-		if !next.Found {
-			return "", errors.New("the Microsoft login email was entered, but the Next button is unavailable")
-		}
-		if err := b.Mouse(sid, next.X, next.Y, "left"); err != nil {
-			return "", err
-		}
-		b.Tick(sid, time.Second)
-		return login.Kind, nil
-	}
-	return "", nil
+func shouldStartSAML(current Status) bool {
+	return !current.Ready && !current.AuthRequired
 }
 
 func (b *Client) Open(o Opts) (*Status, error) {
 	return b.OpenUntil(o, 90*time.Second)
 }
 
-// OpenUntil follows the SAML entry point and waits for manual authentication
-// until timeout. It may bring a Windows passkey prompt forward, but never enters
-// credentials or answers it.
+// OpenUntil follows the SAML entry point until authentication is required or
+// the accounts page is ready. Authentication remains entirely user-driven.
 func (b *Client) OpenUntil(o Opts, timeout time.Duration) (*Status, error) {
 	cfg, err := LoadConfig()
 	if err != nil {
 		return nil, err
+	}
+	if timeout <= 0 {
+		timeout = 90 * time.Second
+	}
+	previousTimeout := b.Timeout
+	if timeout < previousTimeout {
+		b.Timeout = timeout
+		defer func() { b.Timeout = previousTimeout }()
 	}
 	sid, id, err := b.findTab(cfg, o.Tab)
 	if err != nil {
@@ -390,20 +330,20 @@ func (b *Client) OpenUntil(o Opts, timeout time.Duration) (*Status, error) {
 			return nil, err
 		}
 	} else {
-		if _, err := b.Navigate(id, cfg.SAML.String()); err != nil {
-			return nil, err
+		current, stateErr := b.state(sid)
+		if stateErr != nil {
+			return nil, stateErr
+		}
+		currentStatus := status(browser.ShortID(id), current.Title, current, cfg)
+		if shouldStartSAML(currentStatus) {
+			if _, err := b.Navigate(id, cfg.SAML.String()); err != nil {
+				return nil, err
+			}
 		}
 	}
 	b.SetPump(sid, true)
 	var st PageState
-	email := b.configuredEmail()
-	if timeout <= 0 {
-		timeout = 90 * time.Second
-	}
 	deadline := time.Now().Add(timeout)
-	submitted := false
-	passkeyStarted := false
-	passkeySeen := false
 	for {
 		st, err = b.state(sid)
 		if err != nil {
@@ -413,30 +353,8 @@ func (b *Client) OpenUntil(o Opts, timeout time.Duration) (*Status, error) {
 		if s.Ready {
 			break
 		}
-		if browser.IsMicrosoftLoginHost(st.Hostname) && email != "" {
-			if !submitted || !passkeyStarted {
-				kind, advanceErr := b.advanceLogin(sid, email, !submitted)
-				if advanceErr != nil {
-					return nil, advanceErr
-				}
-				switch kind {
-				case "email", "account":
-					submitted = true
-				case "passkey":
-					passkeyStarted = true
-				}
-			}
-			if !passkeySeen && browser.BringPasskeyWindow() {
-				passkeySeen = true
-			}
-		}
-		if s.AuthRequired && email == "" {
+		if s.AuthRequired {
 			break
-		}
-		if strings.EqualFold(st.Hostname, cfg.Origin.Hostname()) && strings.TrimRight(st.Path, "/") == loginPath {
-			if _, err := b.Navigate(id, cfg.SAML.String()); err != nil {
-				return nil, err
-			}
 		}
 		if time.Now().After(deadline) {
 			break
@@ -445,15 +363,10 @@ func (b *Client) OpenUntil(o Opts, timeout time.Duration) (*Status, error) {
 	}
 	short := browser.ShortID(id)
 	result := status(short, st.Title, st, cfg)
-	if passkeySeen && result.AuthRequired {
-		result.Next = "The passkey prompt was brought to the foreground. Complete it in Windows Security, then call cyberark_accounts."
-	} else if email != "" && result.AuthRequired {
+	if result.AuthRequired {
 		result.Next = "CyberArk is still waiting for authentication; complete the sign-in prompt in Edge, then call cyberark_accounts."
-	} else if result.AuthRequired {
-		result.Next = "No CyberArk email is configured and no Edge profile email was found. Sign in manually in Edge, then call cyberark_accounts."
 	}
-	result.URL = redactPrivateEmail(result.URL, email)
-	result.Title = redactPrivateEmail(result.Title, email)
+	result.URL = redactAuthenticationURL(result.URL)
 	return &result, nil
 }
 
