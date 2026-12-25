@@ -147,7 +147,6 @@ func normalize(s string) string {
 func loadAliases(environ []string) (map[string]string, error) {
 	const suffix = "_USERNAME"
 	aliases := map[string]string{}
-	users := map[string]string{}
 	// GOUI values win over EDGEAI fallbacks when both standalone and helper
 	// environments are present.
 	for _, prefix := range []string{"EDGEAI_CYBERARK_", "GOUI_CYBERARK_"} {
@@ -165,32 +164,26 @@ func loadAliases(environ []string) (map[string]string, error) {
 			if username == "" {
 				return nil, fmt.Errorf("%s%s%s is empty", prefix, strings.ToUpper(alias), suffix)
 			}
-			normalized := normalize(username)
-			if previous, exists := users[normalized]; exists && previous != alias {
-				return nil, fmt.Errorf("CyberArk aliases %s and %s refer to the same username", previous, alias)
-			}
-			if old, exists := aliases[alias]; exists && !strings.EqualFold(old, username) {
-				delete(users, normalize(old))
-			}
 			aliases[alias] = username
-			users[normalized] = alias
 		}
 	}
 	return aliases, nil
 }
 
 func aliasRows(rows []Account, aliases map[string]string) []Account {
-	allowed := make(map[string]string, len(aliases))
+	allowed := make(map[string][]string, len(aliases))
 	type redactor struct {
-		alias string
-		re    *regexp.Regexp
+		alias    string
+		username string
+		re       *regexp.Regexp
 	}
 	redactors := make([]redactor, 0, len(aliases))
 	for alias, username := range aliases {
-		allowed[normalize(username)] = alias
+		allowed[normalize(username)] = append(allowed[normalize(username)], alias)
 		redactors = append(redactors, redactor{
-			alias: alias,
-			re:    regexp.MustCompile(`(?i)` + regexp.QuoteMeta(username)),
+			alias:    alias,
+			username: username,
+			re:       regexp.MustCompile(`(?i)` + regexp.QuoteMeta(username)),
 		})
 	}
 	sort.Slice(redactors, func(i, j int) bool {
@@ -198,24 +191,34 @@ func aliasRows(rows []Account, aliases map[string]string) []Account {
 	})
 	out := make([]Account, 0, len(rows))
 	for _, row := range rows {
-		var alias, username string
+		var matchingAliases []string
+		var username string
 		for _, cell := range row.Cells {
-			if match, ok := allowed[normalize(cell)]; ok {
-				alias, username = match, cell
+			if matches, ok := allowed[normalize(cell)]; ok {
+				matchingAliases, username = matches, cell
 				break
 			}
 		}
-		if alias == "" {
+		if len(matchingAliases) == 0 {
 			continue
 		}
-		for i := range row.Cells {
-			for _, redactor := range redactors {
-				row.Cells[i] = redactor.re.ReplaceAllString(row.Cells[i], redactor.alias)
+		sort.Strings(matchingAliases)
+		for _, alias := range matchingAliases {
+			aliased := row
+			aliased.Cells = append([]string(nil), row.Cells...)
+			for i := range aliased.Cells {
+				for _, redactor := range redactors {
+					replacement := redactor.alias
+					if strings.EqualFold(normalize(redactor.username), normalize(username)) {
+						replacement = alias
+					}
+					aliased.Cells[i] = redactor.re.ReplaceAllString(aliased.Cells[i], replacement)
+				}
 			}
+			aliased.Alias, aliased.Username = alias, username
+			aliased.Account = strings.Join(aliased.Cells, " | ")
+			out = append(out, aliased)
 		}
-		row.Alias, row.Username = alias, username
-		row.Account = strings.Join(row.Cells, " | ")
-		out = append(out, row)
 	}
 	return out
 }

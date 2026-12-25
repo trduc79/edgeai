@@ -136,14 +136,42 @@ func TestLoadAliasesUsesGouiPrefixAndRedactsUsername(t *testing.T) {
 	}
 }
 
-func TestLoadAliasesRejectsInvalidAliasAndDuplicateUsername(t *testing.T) {
+func TestLoadAliasesRejectsInvalidAlias(t *testing.T) {
 	for _, env := range [][]string{
 		{"GOUI_CYBERARK_1BAD_USERNAME=user"},
-		{"GOUI_CYBERARK_A_USERNAME=user", "GOUI_CYBERARK_B_USERNAME=user"},
+		{"GOUI_CYBERARK_A_USERNAME="},
 	} {
 		if _, err := loadAliases(env); err == nil {
 			t.Fatalf("loadAliases(%v) succeeded", env)
 		}
+	}
+}
+
+func TestAliasRowsPreservesDuplicateUserAliases(t *testing.T) {
+	aliases, err := loadAliases([]string{
+		"GOUI_CYBERARK_PROD_USERNAME=shared_user",
+		"GOUI_CYBERARK_PSM_USERNAME=shared_user",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := aliasRows([]Account{{
+		Index:  2,
+		Action: "connect",
+		Cells:  []string{"shared_user", "Domain_shared_user", "server.example"},
+	}}, aliases)
+	if len(rows) != 2 {
+		t.Fatalf("rows = %+v", rows)
+	}
+	if rows[0].Alias != "prod" || rows[1].Alias != "psm" {
+		t.Fatalf("aliases = %q, %q", rows[0].Alias, rows[1].Alias)
+	}
+	if rows[0].Cells[0] != "prod" || rows[1].Cells[0] != "psm" ||
+		rows[0].Cells[1] != "Domain_prod" || rows[1].Cells[1] != "Domain_psm" {
+		t.Fatalf("duplicate username redaction = %+v", rows)
+	}
+	if rows[0].Index != rows[1].Index || rows[0].Action != "connect" {
+		t.Fatalf("row metadata changed: %+v", rows)
 	}
 }
 

@@ -53,6 +53,11 @@ func (b *Browser) Tick(sid string, d time.Duration) {
 		time.Sleep(d)
 		return
 	}
+	var visibility string
+	if b.EvalIn(sid, "document.visibilityState", &visibility) == nil && visibility == "visible" {
+		time.Sleep(d)
+		return
+	}
 	end := time.Now().Add(d)
 	shot := map[string]any{"format": "jpeg", "quality": 1, "clip": map[string]any{"x": 0, "y": 0, "width": 1, "height": 1, "scale": 1}}
 	for {

@@ -176,15 +176,9 @@ func List(b *browser.Browser) (Status, error) {
 }
 
 func Refresh(b *browser.Browser) (Status, error) {
-	status, err := List(b)
-	if err != nil {
-		return status, err
-	}
-	if _, err := b.Reload(status.Tab); err != nil {
-		return status, fmt.Errorf("refresh hidden edge://downloads: %w", err)
-	}
 	return List(b)
 }
+
 func baseline(items []Item) map[string]bool {
 	out := map[string]bool{}
 	for _, item := range items {
@@ -342,6 +336,10 @@ func KeepNew(b *browser.Browser, before map[string]bool, match Match, timeout ti
 	if err != nil {
 		return Result{}, err
 	}
+	sid, _, err := b.On(status.Tab)
+	if err != nil {
+		return Result{}, err
+	}
 	deadline := time.Now().Add(timeout)
 	for {
 		for _, item := range status.Items {
@@ -354,7 +352,7 @@ func KeepNew(b *browser.Browser, before map[string]bool, match Match, timeout ti
 		if time.Now().After(deadline) {
 			return Result{}, errors.New("timed out waiting for one new allowlisted blocked download")
 		}
-		time.Sleep(300 * time.Millisecond)
+		b.Tick(sid, 300*time.Millisecond)
 		status, err = Refresh(b)
 		if err != nil {
 			return Result{}, err
@@ -396,9 +394,7 @@ func keepItem(b *browser.Browser, status Status, item Item) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	if err := b.Visible(sid, status.Tab); err != nil {
-		return Result{}, fmt.Errorf("bring edge://downloads to the foreground: %w", err)
-	}
+	b.SetPump(sid, true)
 	var dom struct {
 		Found   bool    `json:"found"`
 		Matches int     `json:"matches"`
@@ -416,6 +412,7 @@ func keepItem(b *browser.Browser, status Status, item Item) (Result, error) {
 	}
 	verification := time.Now().Add(30 * time.Second)
 	for {
+		b.Tick(sid, 250*time.Millisecond)
 		fresh, err := Refresh(b)
 		if err != nil {
 			return Result{}, err
@@ -439,7 +436,6 @@ func keepItem(b *browser.Browser, status Status, item Item) (Result, error) {
 		if time.Now().After(verification) {
 			return Result{}, fmt.Errorf("download %q left its warning state but no nonzero file was found in the Downloads folder", name)
 		}
-		time.Sleep(250 * time.Millisecond)
 	}
 }
 
