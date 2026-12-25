@@ -69,6 +69,7 @@ type Request struct {
 	Index              string        `json:"index,omitempty"`      // powerbi drill down: the data point by index (never read as text)
 	Text               string        `json:"text,omitempty"`       // powerbi drill down: the data point by words (never read as an index)
 	VM                 string        `json:"vm,omitempty"`         // cyberark: exact machine choice, case-insensitive
+	Reason             string        `json:"reason,omitempty"`     // cyberark: access request reason
 	AuthTimeout        time.Duration `json:"authTimeout,omitempty"`
 	DownloadTimeout    time.Duration `json:"downloadTimeout,omitempty"`
 	DownloadExtensions []string      `json:"downloadExtensions,omitempty"`
@@ -322,11 +323,13 @@ func runCyberArk(b *browser.Browser, r Request) (any, error) {
 		return client.KeepAlive(opts)
 	case "connect":
 		return client.Connect(opts, strings.Join(r.Args[1:], " "), r.VM, r.Yes)
+	case "request":
+		return client.Request(opts, strings.Join(r.Args[1:], " "), r.VM, r.Reason, r.Yes)
 	case "run":
 		return client.Run(opts, strings.Join(r.Args[1:], " "), r.VM, r.AuthTimeout, r.DownloadTimeout, r.Yes,
 			downloads.Match{Extensions: r.DownloadExtensions, Patterns: r.DownloadPatterns})
 	default:
-		return nil, fmt.Errorf("cyberark: unknown subcommand %q (open, accounts, connect, keepalive)", sub)
+		return nil, fmt.Errorf("cyberark: unknown subcommand %q (open, accounts, connect, request, keepalive)", sub)
 	}
 }
 
