@@ -37,7 +37,13 @@ function Remove-Link([string]$Path) {
 function Get-GoVersion([string]$Root) {
   $exe = Join-Path $Root 'bin\go.exe'
   if (-not (Test-Path -LiteralPath $exe)) { return $null }
-  return ((& $exe env GOVERSION) -replace '^go', '').Trim()
+  # Only the first line of stdout is the version. Stderr is dropped and GOTOOLCHAIN is local,
+  # so a warning or a toolchain download from the user's environment cannot make the result
+  # an array of records, which has no Trim method.
+  $env:GOTOOLCHAIN = 'local'
+  $v = [string](& $exe env GOVERSION 2>$null | Select-Object -First 1)
+  if (-not $v) { return $null }
+  return ($v -replace '^go', '').Trim()
 }
 
 # 'latest' uses the shared toolchain in ~\.go. A specific version is installed in
