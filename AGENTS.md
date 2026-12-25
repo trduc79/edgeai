@@ -14,3 +14,10 @@
   This reuses the toolchain without sharing caches: the worktree keeps separate
   `.tools\gopath`, `.tools\gocache`, and `.tools\go.env`. The SDK target must
   already exist, and the worktree must not already have `.tools\go`.
+
+## Local-only branches
+
+- A local branch that has no remote ref always stays local. Never push it,
+  never give it an upstream (`git push -u`), and never create a remote branch
+  from it. Only a branch that goes through the pull request steps gets a
+  remote ref.
