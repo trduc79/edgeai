@@ -326,7 +326,7 @@ func runCyberArk(b *browser.Browser, r Request) (any, error) {
 	case "request":
 		return client.Request(opts, strings.Join(r.Args[1:], " "), r.VM, r.Reason, r.Yes)
 	case "run":
-		return client.Run(opts, strings.Join(r.Args[1:], " "), r.VM, r.AuthTimeout, r.DownloadTimeout, r.Yes,
+		return client.Run(opts, strings.Join(r.Args[1:], " "), r.VM, r.Reason, r.AuthTimeout, r.DownloadTimeout, r.Yes,
 			downloads.Match{Extensions: r.DownloadExtensions, Patterns: r.DownloadPatterns})
 	default:
 		return nil, fmt.Errorf("cyberark: unknown subcommand %q (open, accounts, connect, request, keepalive)", sub)

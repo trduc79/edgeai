@@ -126,8 +126,8 @@ type KeepAliveResult struct {
 
 type RunResult struct {
 	Connect  *ConnectResult    `json:"connect"`
+	Request  *RequestResult    `json:"request,omitempty"`
 	Download *downloads.Result `json:"download,omitempty"`
-	Fallback string            `json:"fallback,omitempty"`
 	Next     string            `json:"next,omitempty"`
 }
 
@@ -305,9 +305,9 @@ func status(tab, title string, state PageState, cfg Config) Status {
 	auth := browser.IsMicrosoftLoginHost(state.Hostname) || (strings.EqualFold(state.Hostname, cfg.Origin.Hostname()) && strings.HasPrefix(state.Path, loginPath))
 	next := ""
 	if auth {
-		next = "Finish authentication in Edge, then call cyberark_accounts."
+		next = "Finish authentication in Edge, then retry cyberark_run."
 	} else if ready {
-		next = "CyberArk is ready; call cyberark_accounts."
+		next = "CyberArk is ready; retry cyberark_run."
 	}
 	return Status{Tab: tab, URL: state.URL, Title: title, Ready: ready, AuthRequired: auth, Next: next}
 }
@@ -384,7 +384,7 @@ func (b *Client) OpenUntil(o Opts, timeout time.Duration) (*Status, error) {
 	short := browser.ShortID(id)
 	result := status(short, st.Title, st, cfg)
 	if result.AuthRequired {
-		result.Next = "CyberArk is still waiting for authentication; complete the sign-in prompt in Edge, then call cyberark_accounts."
+		result.Next = "CyberArk is still waiting for authentication; complete the sign-in prompt in Edge, then retry cyberark_run with the same arguments."
 	}
 	result.URL = redactAuthenticationURL(result.URL)
 	return &result, nil
@@ -392,13 +392,19 @@ func (b *Client) OpenUntil(o Opts, timeout time.Duration) (*Status, error) {
 
 // Run performs the stealth end-to-end CyberArk flow: edgeai/CDP handles
 // authentication state, account selection, the VM and final Connect; the
-// hidden edge://downloads tab handles Keep. When the internal Downloads page
-// is unavailable, Fallback names goui as the native recovery path.
-func (b *Client) Run(o Opts, which, requestedVM string, authTimeout, downloadTimeout time.Duration, confirm bool, downloadMatch downloads.Match) (*RunResult, error) {
+// hidden edge://downloads tab handles Keep. If that page cannot keep and verify
+// the file, the run fails; it never falls back to a separate UI click path.
+func (b *Client) Run(o Opts, which, requestedVM, reason string, authTimeout, downloadTimeout time.Duration, confirm bool, downloadMatch downloads.Match) (*RunResult, error) {
 	if !confirm {
 		preview, err := b.Connect(o, which, requestedVM, false)
 		if err != nil {
 			return nil, err
+		}
+		if preview.RequestRequired {
+			return &RunResult{
+				Connect: preview,
+				Next:    "This account offers Request instead of Connect. Ask for the access-request reason, then call cyberark_run again with reason and confirm=true.",
+			}, nil
 		}
 		return &RunResult{
 			Connect: preview,
@@ -407,10 +413,7 @@ func (b *Client) Run(o Opts, which, requestedVM string, authTimeout, downloadTim
 	}
 	before, err := downloads.SnapshotBaseline(b.Browser)
 	if err != nil {
-		return &RunResult{
-			Fallback: "goui",
-			Next:     "edgeai could not access edge://downloads; use goui_edge_keep_download after the RDP request",
-		}, nil
+		return nil, fmt.Errorf("edgeai could not access edge://downloads before requesting the RDP: %w", err)
 	}
 	status, err := b.OpenUntil(o, authTimeout)
 	if err != nil {
@@ -419,15 +422,29 @@ func (b *Client) Run(o Opts, which, requestedVM string, authTimeout, downloadTim
 	if !status.Ready {
 		return &RunResult{Next: status.Next}, fmt.Errorf("CyberArk authentication was not completed in %s", authTimeout)
 	}
-	connected, err := b.Connect(o, which, requestedVM, true)
+	connected, err := b.Connect(o, which, requestedVM, false)
 	if err != nil {
 		return nil, err
 	}
+	if !connected.RequestRequired {
+		connected, err = b.Connect(o, which, requestedVM, true)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if connected.VMRequired {
+		return &RunResult{Connect: connected, Next: connected.Next}, nil
+	}
 	if connected.RequestRequired {
-		return &RunResult{
-			Connect: connected,
-			Next:    connected.Next,
-		}, nil
+		requested, err := b.Request(o, which, requestedVM, reason, true)
+		if err != nil {
+			return nil, err
+		}
+		result := &RunResult{Connect: connected, Request: requested, Next: requested.Next}
+		if requested.ReasonRequired || requested.VMRequired || requested.Submitted || !requested.Connected {
+			return result, nil
+		}
+		connected.Next = requested.Next
 	}
 	sid, _, err := b.On(connected.Tab)
 	if err != nil {
@@ -452,11 +469,8 @@ func (b *Client) Run(o Opts, which, requestedVM string, authTimeout, downloadTim
 	}
 	approved, err := downloads.KeepNew(b.Browser, before, match, downloadTimeout)
 	if err != nil {
-		return &RunResult{
-			Connect:  connected,
-			Fallback: "goui",
-			Next:     "edgeai requested the RDP but could not complete Keep on edge://downloads: " + err.Error(),
-		}, nil
+		return &RunResult{Connect: connected},
+			fmt.Errorf("edgeai requested the RDP but could not complete Keep on edge://downloads: %w", err)
 	}
 	return &RunResult{
 		Connect:  connected,
@@ -596,7 +610,7 @@ func (b *Client) List(o Opts) (*Accounts, error) {
 	rows = aliasRows(rows, aliases)
 	return &Accounts{
 		Tab: browser.ShortID(id), URL: st.URL, Accounts: rows, Resumed: resumed,
-		Next: "Use one configured key with the action reported for it. Call cyberark_connect for connect actions or cyberark_request for request actions, with confirm=true only after the user agrees. Unconfigured accounts are not returned.",
+		Next: "Use one configured key with cyberark_run; preview first, then call it again with confirm=true after the user agrees. Unconfigured accounts are not returned.",
 	}, nil
 }
 
@@ -891,7 +905,7 @@ func (b *Client) Connect(o Opts, which, requestedVM string, confirm bool) (*Conn
 	if !confirm {
 		if account.Action == "request" {
 			result.RequestRequired = true
-			result.Next = "This account offers Request instead of Connect. Preview cyberark_request, then confirm it after the user agrees."
+			result.Next = "This account offers Request instead of Connect. Preview cyberark_run, then confirm it with a reason after the user agrees."
 		} else {
 			result.Next = "No download was requested. Call again with confirm=true after the user agrees."
 		}
@@ -899,7 +913,7 @@ func (b *Client) Connect(o Opts, which, requestedVM string, confirm bool) (*Conn
 	}
 	if account.Action == "request" {
 		result.RequestRequired = true
-		result.Next = "CyberArk requires approval before this account can connect. Call cyberark_request with confirm=true after the user agrees."
+		result.Next = "CyberArk requires approval before this account can connect. Call cyberark_run with the access-request reason and confirm=true after the user agrees."
 		return result, nil
 	}
 	desiredVM := strings.TrimSpace(requestedVM)
@@ -918,14 +932,14 @@ func (b *Client) Connect(o Opts, which, requestedVM string, confirm bool) (*Conn
 		result.VMs = chooserMachines(chooser)
 		if desiredVM == "" {
 			result.VMRequired = true
-			result.Next = "CyberArk asked which machine to use. Choose one of vms, then call cyberark_connect again with vm set and confirm=true."
+			result.Next = "CyberArk asked which machine to use. Choose one of vms, then call cyberark_run again with vm set and confirm=true."
 			return true, nil
 		}
 		name, e := b.selectVM(sid, desiredVM, "connect")
 		if e != nil {
 			if errors.Is(e, errRequestRequired) {
 				result.RequestRequired = true
-				result.Next = "CyberArk requires approval before this connection. Preview cyberark_request, then confirm it after the user agrees."
+				result.Next = "CyberArk requires approval before this connection. Call cyberark_run with the access-request reason and confirm=true after the user agrees."
 				return true, nil
 			}
 			return true, e
@@ -968,7 +982,7 @@ func (b *Client) Connect(o Opts, which, requestedVM string, confirm bool) (*Conn
 		var requestAction struct{ OK bool }
 		if err := b.call(sid, "confirmVM("+browser.JSArg("request")+")", &requestAction); err == nil && requestAction.OK {
 			result.RequestRequired = true
-			result.Next = "CyberArk requires approval before this connection. Preview cyberark_request, then confirm it after the user agrees."
+			result.Next = "CyberArk requires approval before this connection. Call cyberark_run with the access-request reason and confirm=true after the user agrees."
 			return result, nil
 		}
 
@@ -1128,7 +1142,7 @@ func (b *Client) Request(o Opts, which, requestedVM, reason string, confirm bool
 			result.VMs = chooserMachines(chooser)
 			if desiredVM == "" {
 				result.VMRequired = true
-				result.Next = "CyberArk asked which connection machine to use. Choose one of vms, then call cyberark_request again with vm set and confirm=true."
+				result.Next = "CyberArk asked which connection machine to use. Choose one of vms, then call cyberark_run again with vm set and confirm=true."
 				return result, nil
 			}
 			if _, err := b.selectVM(sid, desiredVM, "request"); err != nil {
@@ -1165,7 +1179,7 @@ func (b *Client) fillRequest(tab, sid string, account Account, reason string, co
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
 		result.ReasonRequired = true
-		result.Next = "CyberArk requires a reason. Call cyberark_request again with reason set and confirm=true."
+		result.Next = "CyberArk requires a reason. Call cyberark_run again with reason set and confirm=true."
 		return result, nil
 	}
 	from, to := requestWindow(time.Now())

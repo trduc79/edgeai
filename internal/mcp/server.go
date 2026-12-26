@@ -412,61 +412,27 @@ func tools(run cmds.Runner, allowEval bool) []tool {
 		})
 	}
 	ts = append(ts,
-		tool{"cyberark_open", "CyberArk: open the accounts page configured in EDGEAI_CYBERARK_URL and follow its SAML entry point. " +
-			"It uses EDGEAI_CYBERARK_EMAIL when configured, otherwise the signed-in Edge profile email; if neither is available, it leaves sign-in to the user. " +
-			"It opens or resumes the current SAML page, then hands authentication to Edge and the user without clicking, typing, or activating the prompt. " +
-			"It never handles the user's password, passkey response, or MFA.",
-			schema(map[string]any{"tab": pTab}),
-			cyberarkCmd("open", func(a args, r *cmds.Request) {})},
-		tool{"cyberark_accounts", "CyberArk: list configured account aliases and whether each offers Connect or Request. " +
-			"Real usernames are resolved only from GOUI_CYBERARK_<ALIAS>_USERNAME in the local process and are never returned. " +
-			"Run cyberark_open first and finish any sign-in shown in Edge.",
-			schema(map[string]any{"tab": pTab}),
-			cyberarkCmd("accounts", func(a args, r *cmds.Request) {})},
-		tool{"cyberark_connect", "CyberArk: connect one account and request its RDP download. " +
-			"Call first WITHOUT confirm to preview the exact row and ask the user; only call again with confirm=true after they agree. " +
-			"The tool clicks the application's Connect action but never reads a password.",
-			schema(map[string]any{"account": desc(pStr, "The configured key from cyberark_accounts; never the real CyberArk username"),
-				"vm":      desc(pStr, "Machine name when CyberArk offered several choices. Matching is case-insensitive; omit to use EDGEAI_CYBERARK_<ALIAS>_VM or receive the available names"),
-				"confirm": desc(pBool, "true = click Connect and request the RDP download. Omit or false = preview only"), "tab": pTab}, "account"),
-			cyberarkCmd("connect", func(a args, r *cmds.Request) {
-				r.Args = append(r.Args, a.str("account"))
-				r.VM = a.str("vm")
-				r.Yes = a.boolean("confirm")
-			})},
-		tool{"cyberark_request", "CyberArk: request access for a configured account before connecting. " +
-			"Call first WITHOUT confirm to preview the exact row and ask the user; only call again with confirm=true after they agree. " +
-			"The confirmed flow opens Request Connection, fills the reason, selects all remote machines, and uses the next available half-hour through the same time two days later. If the request is already satisfied and CyberArk offers Connect, it continues with Connect instead. " +
-			"If the reason is missing, the result reports reasonRequired.",
-			schema(map[string]any{
-				"account": desc(pStr, "The configured key from cyberark_accounts; never the real CyberArk username"),
-				"vm":      desc(pStr, "Connection machine to use before opening Create request; omit to use EDGEAI_CYBERARK_<ALIAS>_VM"),
-				"reason":  desc(pStr, "Reason to submit when the CyberArk request dialog requires one"),
-				"confirm": desc(pBool, "true = activate Request and submit the access request"),
-				"tab":     pTab,
-			}, "account"),
-			cyberarkCmd("request", func(a args, r *cmds.Request) {
-				r.Args = append(r.Args, a.str("account"))
-				r.VM = a.str("vm")
-				r.Reason = a.str("reason")
-				r.Yes = a.boolean("confirm")
-			})},
-		tool{"cyberark_run", "CyberArk: complete the full stealth workflow for one configured account. " +
-			"Waits for manual Microsoft/Windows authentication, connects through CyberArk DOM automation, and clicks Keep plus verifies the exact file on the hidden edge://downloads page. If the account requires approval, it stops with requestRequired instead of downloading. " +
-			"It never handles credentials. If edge://downloads cannot be automated, the result says fallback=goui.",
+		tool{"cyberark_run", "PREFERRED CyberArk MCP entry point and the only exposed CyberArk workflow. " +
+			"Use this tool for every CyberArk account instead of composing Edge clicks, CyberArk page actions, or download tools. " +
+			"Call first with confirm omitted to preview the exact account and machine, then call again with confirm=true after the user agrees. " +
+			"It waits for manual authentication, handles Connect or Request, keeps and verifies the allowlisted RDP, and never handles credentials. " +
+			"The full flow stops with an error if edge://downloads cannot keep and verify the RDP; never fall back to a separate Keep click. " +
+			"When the full desktop-to-RDP connection flow is available, prefer GOUI's goui_cyberark_connect instead; this tool prepares and verifies the browser download only.",
 			schema(map[string]any{
 				"account":                desc(pStr, "Configured public-safe account alias, e.g. prod"),
 				"vm":                     desc(pStr, "Exact configured machine name; omit to use EDGEAI_CYBERARK_<ALIAS>_VM"),
+				"reason":                 desc(pStr, "Access-request reason. Supply it on the confirmed call when the preview reports requestRequired"),
 				"authTimeoutSeconds":     desc(pNum, "Manual authentication wait, default 300 seconds"),
 				"downloadTimeoutSeconds": desc(pNum, "New RDP warning wait, default 90 seconds"),
 				"extensions":             map[string]any{"type": "array", "items": pStr, "description": "Allowed download extensions; overrides environment defaults"},
 				"patterns":               map[string]any{"type": "array", "items": pStr, "description": "Allowed filename regexes; combined with extensions using AND"},
 				"confirm":                desc(pBool, "true = request and keep the allowlisted RDP download"),
 				"tab":                    pTab,
-			}, "account", "confirm"),
+			}, "account"),
 			cyberarkCmd("run", func(a args, r *cmds.Request) {
 				r.Args = append(r.Args, a.str("account"))
 				r.VM = a.str("vm")
+				r.Reason = a.str("reason")
 				r.Yes = a.boolean("confirm")
 				r.AuthTimeout = time.Duration(a.num("authTimeoutSeconds", 300)) * time.Second
 				r.DownloadTimeout = time.Duration(a.num("downloadTimeoutSeconds", 90)) * time.Second
@@ -740,7 +706,7 @@ func Serve(run cmds.Runner, in io.Reader, out io.Writer, allowEval bool) error {
 					"For bookmarked Power BI reports use powerbi_bookmarks, powerbi_open, powerbi_pages, powerbi_slicers and powerbi_read to read; powerbi_slicer changes one slicer (filter, dropdown, date range) and powerbi_drill drills a chart or matrix up and down; both change only the view, never the saved report." +
 					"For Outlook mail (outlook.cloud.microsoft/mail) use mail_folders, mail_list, mail_search and mail_read; they never send or change mail. mail_move moves a message: preview first, and move only after the user agrees. " +
 					"For Microsoft Teams use the teams_* tools (chats, read, search, find): they parse chats and messages directly. " +
-					"For CyberArk configured in GOUI_CYBERARK_URL (standalone: EDGEAI_CYBERARK_URL), use cyberark_open, cyberark_accounts, then the reported connect or request action with a configured alias key. Real usernames remain in the local environment; connection and access-request actions must be previewed first and confirmed by the user.",
+					"For CyberArk configured in GOUI_CYBERARK_URL (standalone: EDGEAI_CYBERARK_URL), always use cyberark_run as the only CyberArk workflow exposed here. Preview first, then confirm the same call after the user agrees. Never compose CyberArk page clicks or generic download tools, and never fall back to a separate Keep click. When GOUI's end-to-end goui_cyberark_connect tool is available, prefer it for the full RDP connection.",
 			}, nil)
 		case "ping":
 			send(m.ID, map[string]any{}, nil)

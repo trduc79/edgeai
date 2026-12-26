@@ -63,7 +63,7 @@ func TestCyberArkLoginStatusWaitsForAuthentication(t *testing.T) {
 	if !got.AuthRequired || got.Ready {
 		t.Fatalf("status = %+v, want authentication wait", got)
 	}
-	if got.Next != "Finish authentication in Edge, then call cyberark_accounts." {
+	if got.Next != "Finish authentication in Edge, then retry cyberark_run." {
 		t.Fatalf("next = %q", got.Next)
 	}
 }

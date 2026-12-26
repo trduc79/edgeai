@@ -57,17 +57,34 @@ func TestProtocol(t *testing.T) {
 	}
 	tools := r[1]["result"].(map[string]any)["tools"].([]any)
 	names := map[string]bool{}
+	var cyberarkRun map[string]any
 	for _, tl := range tools {
-		name, _ := tl.(map[string]any)["name"].(string)
+		item := tl.(map[string]any)
+		name, _ := item["name"].(string)
 		names[name] = true
+		if name == "cyberark_run" {
+			cyberarkRun = item
+		}
 		if name == "edge_evaluate" {
 			t.Error("edge_evaluate must be off by default")
 		}
 	}
-	for _, name := range []string{"cyberark_open", "cyberark_accounts", "cyberark_connect", "cyberark_request", "cyberark_run", "edge_downloads", "edge_download_keep"} {
+	for _, name := range []string{"cyberark_run", "edge_downloads", "edge_download_keep"} {
 		if !names[name] {
 			t.Errorf("MCP tool %s is missing", name)
 		}
+	}
+	for _, name := range []string{"cyberark_open", "cyberark_accounts", "cyberark_connect", "cyberark_request"} {
+		if names[name] {
+			t.Errorf("primitive CyberArk MCP tool %s must not be exposed", name)
+		}
+	}
+	if cyberarkRun == nil {
+		t.Fatal("cyberark_run tool is missing")
+	}
+	required := cyberarkRun["inputSchema"].(map[string]any)["required"].([]any)
+	if len(required) != 1 || required[0] != "account" {
+		t.Errorf("cyberark_run must require only account for preview/confirm flow: %v", required)
 	}
 	if len(tools) < 10 {
 		t.Errorf("too few tools: %d", len(tools))
