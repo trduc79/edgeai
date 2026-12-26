@@ -135,11 +135,21 @@ const downloadsLib = `(() => {
     const point = keep && pointFor(keep, true);
     return point ? {matches:1, found:true, ...point} : {matches:1, found:false};
   };
-  return {list, locate};
+  const click = name => {
+    const matches = downloads().filter(item =>
+      normalized(itemText(item)).toLowerCase() === name.toLowerCase());
+    if (matches.length !== 1) return {matches:matches.length, clicked:false};
+    const keep = keepControl(matches[0]);
+    if (!keep) return {matches:1, clicked:false};
+    keep.click();
+    return {matches:1, clicked:true};
+  };
+  return {list, locate, click};
 })()`
 
 const listJS = `(` + downloadsLib + `).list()`
 const locateKeepJS = `name => (` + downloadsLib + `).locate(name)`
+const clickKeepJS = `name => (` + downloadsLib + `).click(name)`
 
 func tab(b *browser.Browser) (browser.Tab, string, error) {
 	tabs, err := b.Tabs()
@@ -395,22 +405,43 @@ func keepItem(b *browser.Browser, status Status, item Item) (Result, error) {
 		return Result{}, err
 	}
 	b.SetPump(sid, true)
-	var dom struct {
-		Found   bool    `json:"found"`
-		Matches int     `json:"matches"`
-		X       float64 `json:"x"`
-		Y       float64 `json:"y"`
+	click := func(inPage bool) (bool, error) {
+		if inPage {
+			var dom struct {
+				Clicked bool `json:"clicked"`
+				Matches int  `json:"matches"`
+			}
+			if err := b.EvalIn(sid, fmt.Sprintf("(%s)(%s)", clickKeepJS, browser.JSArg(name)), &dom); err != nil {
+				return false, fmt.Errorf("click Keep in edge://downloads: %w", err)
+			}
+			if !dom.Clicked {
+				return false, fmt.Errorf("edge://downloads exposed %d matching item(s) for %q but could not click Keep", dom.Matches, name)
+			}
+			return true, nil
+		}
+		var dom struct {
+			Found   bool    `json:"found"`
+			Matches int     `json:"matches"`
+			X       float64 `json:"x"`
+			Y       float64 `json:"y"`
+		}
+		if err := b.EvalIn(sid, fmt.Sprintf("(%s)(%s)", locateKeepJS, browser.JSArg(name)), &dom); err != nil {
+			return false, fmt.Errorf("locate Keep for %q in edge://downloads: %w", name, err)
+		}
+		if !dom.Found {
+			return false, fmt.Errorf("edge://downloads exposed %d matching item(s) for %q but no Keep control", dom.Matches, name)
+		}
+		if err := b.Mouse(sid, dom.X, dom.Y, "left"); err != nil {
+			return false, fmt.Errorf("click Keep for %q in edge://downloads: %w", name, err)
+		}
+		return true, nil
 	}
-	if err := b.EvalIn(sid, fmt.Sprintf("(%s)(%s)", locateKeepJS, browser.JSArg(name)), &dom); err != nil {
-		return Result{}, fmt.Errorf("locate Keep for %q in edge://downloads: %w", name, err)
-	}
-	if !dom.Found {
-		return Result{}, fmt.Errorf("edge://downloads exposed %d matching item(s) for %q but no Keep control", dom.Matches, name)
-	}
-	if err := b.Mouse(sid, dom.X, dom.Y, "left"); err != nil {
-		return Result{}, fmt.Errorf("click Keep for %q in edge://downloads: %w", name, err)
+	if _, err := click(false); err != nil {
+		return Result{}, err
 	}
 	verification := time.Now().Add(30 * time.Second)
+	nextClick := time.Now().Add(3 * time.Second)
+	attempts := 1
 	for {
 		b.Tick(sid, 250*time.Millisecond)
 		fresh, err := Refresh(b)
@@ -422,6 +453,13 @@ func keepItem(b *browser.Browser, status Status, item Item) (Result, error) {
 				continue
 			}
 			if current.Warning {
+				if attempts < 3 && !time.Now().Before(nextClick) {
+					if _, err := click(attempts > 1); err != nil {
+						return Result{}, err
+					}
+					attempts++
+					nextClick = time.Now().Add(3 * time.Second)
+				}
 				break
 			}
 			current.Saved, err = saved(name)
@@ -434,7 +472,7 @@ func keepItem(b *browser.Browser, status Status, item Item) (Result, error) {
 			}
 		}
 		if time.Now().After(verification) {
-			return Result{}, fmt.Errorf("download %q left its warning state but no nonzero file was found in the Downloads folder", name)
+			return Result{}, fmt.Errorf("download %q still blocked or no nonzero file was found in the Downloads folder after %d Keep attempts", name, attempts)
 		}
 	}
 }
